@@ -54,8 +54,9 @@ class FirebaseMessagingService : FirebaseMessagingService() {
         val sosSessionId = message.data["sosSessionId"] ?: message.data["sessionId"] ?: ""
         val senderUserId = message.data["senderUserId"] ?: ""
         val role = message.data["role"] ?: "guardian"
+        val eventType = message.data["eventType"] ?: "sos_active"
 
-        Log.d("SOS_NOTIFICATION", "FCM received: senderUserId=$senderUserId, sosSessionId=$sosSessionId, role=$role")
+        Log.d("SOS_NOTIFICATION", "FCM received: senderUserId=$senderUserId, sosSessionId=$sosSessionId, eventType=$eventType")
 
         if (senderUserId.isBlank()) {
             Log.w("SOS_NAVIGATION", "Ignored FCM notification with missing senderUserId")
@@ -68,8 +69,9 @@ class FirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        // Deduplication check: Ignore if this sender + session notification was already processed
-        val dedupeKey = buildDedupeKey(senderUserId, sosSessionId)
+        // Deduplication check: Ignore if this sender + session + eventType notification was already processed
+        val dedupeSessionKey = if (eventType == "audio_ready") "${sosSessionId}_audio" else sosSessionId
+        val dedupeKey = buildDedupeKey(senderUserId, dedupeSessionKey)
         if (sosSessionId.isNotBlank() && isSessionAlreadyProcessed(dedupeKey)) {
             Log.d("SOS_NAVIGATION", "Duplicate FCM notification ignored for $dedupeKey")
             return

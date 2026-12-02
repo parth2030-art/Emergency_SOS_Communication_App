@@ -8,6 +8,7 @@ import {
   validateSessionId,
   validatePairingCode,
   validateFcmToken,
+  validateAudioFilename,
 } from "./validators.js";
 
 const MAX_PAIRING_ATTEMPTS = 5;
@@ -16,6 +17,7 @@ const PAIRING_LOCKOUT_MS = 5 * 60 * 1000;
 // Must exceed worst-case FCM HTTP v1 dispatch (2 attempts * 8s timeout = ~16s) with generous margin.
 const SOS_LEASE_MS = 60 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_AUDIO_BYTES = 1_500_000; // 1.5 MB limit (safely below D1 2 MB row/BLOB cap)
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), {
@@ -115,6 +117,8 @@ async function finalizeSosLeaseState(rtdb, sentPath, leaseId, patchFields) {
 async function handleSosNotify(callerUid, body, env, deps) {
   const victimUserId = validateSafeId(body.victimUserId, "Victim User ID");
   const sessionId = validateSessionId(body.sessionId);
+  const eventType = body.eventType === "audio_ready" ? "audio_ready" : "sos_active";
+  const lockKey = eventType === "audio_ready" ? `${sessionId}_audio` : sessionId;
   const nowMs = deps.nowMs();
   const rtdb = deps.rtdb;
 
@@ -124,8 +128,8 @@ async function handleSosNotify(callerUid, body, env, deps) {
     throw new ApiError(403, "permission-denied", "Caller is not the authenticated owner of this Victim User ID.");
   }
 
-  // 2. Atomic lease + state check on /sos_notifications_sent/{victimUserId}/{sessionId}
-  const sentPath = `/sos_notifications_sent/${victimUserId}/${sessionId}`;
+  // 2. Atomic lease + state check on /sos_notifications_sent/{victimUserId}/{lockKey}
+  const sentPath = `/sos_notifications_sent/${victimUserId}/${lockKey}`;
   const { value: currentSent, etag: sentEtag } = await rtdb.get(sentPath, true);
 
   if (currentSent && typeof currentSent === "object") {
@@ -237,9 +241,16 @@ async function handleSosNotify(callerUid, body, env, deps) {
       {
         senderUserId: victimUserId,
         sosSessionId: sessionId,
+        eventType,
         role: "guardian",
-        title: "🚨 Emergency SOS Alert",
-        body: `Emergency SOS activated by ${victimUserId}. Tap to view live location & route.`,
+        title:
+          eventType === "audio_ready"
+            ? "🎙️ Emergency Audio Recording Ready"
+            : "🚨 Emergency SOS Alert",
+        body:
+          eventType === "audio_ready"
+            ? `${victimUserId} uploaded an emergency audio clip. Tap to listen.`
+            : `Emergency SOS activated by ${victimUserId}. Tap to view live location & route.`,
         timestamp: String(body.timestamp || nowMs),
       }
     );
@@ -615,6 +626,146 @@ async function handleGuardianRevoke(callerUid, body, deps) {
   });
 }
 
+function requireAudioDb(env, overrides) {
+  const audioDb = overrides?.audioDb || env?.AUDIO_DB;
+  if (!audioDb) {
+    throw new ApiError(500, "server-misconfigured", "AUDIO_DB D1 binding is not configured.");
+  }
+  return audioDb;
+}
+
+function normalizeAudioBytes(rawBlob) {
+  if (rawBlob instanceof Uint8Array) return rawBlob;
+  if (rawBlob instanceof ArrayBuffer) return new Uint8Array(rawBlob);
+  if (ArrayBuffer.isView(rawBlob)) {
+    return new Uint8Array(rawBlob.buffer, rawBlob.byteOffset, rawBlob.byteLength);
+  }
+  if (Array.isArray(rawBlob)) return new Uint8Array(rawBlob);
+  throw new ApiError(500, "internal", "Stored audio blob has unsupported format.");
+}
+
+async function handleAudioUpload(callerUid, request, url, deps) {
+  const victimUserId = validateSafeId(
+    url.searchParams.get("victimUserId") || request.headers.get("X-Victim-User-Id"),
+    "victimUserId"
+  );
+  const sessionId = validateSessionId(
+    url.searchParams.get("sessionId") || request.headers.get("X-Session-Id")
+  );
+  const filename = validateAudioFilename(
+    url.searchParams.get("filename") || request.headers.get("X-Filename")
+  );
+
+  const rawContentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (!["audio/mp4", "audio/m4a", "audio/aac"].includes(rawContentType)) {
+    throw new ApiError(415, "unsupported-media-type", "Content-Type must be audio/mp4.");
+  }
+
+  const contentLength = Number(request.headers.get("Content-Length") || 0);
+  if (contentLength > MAX_AUDIO_BYTES) {
+    throw new ApiError(413, "payload-too-large", "Audio recording exceeds 1.5 MB limit.");
+  }
+
+  // Verify caller owns victimUserId via /user_owners/{victimUserId}
+  const ownerUid = await deps.rtdb.get(`/user_owners/${victimUserId}`);
+  if (!ownerUid || ownerUid !== callerUid) {
+    throw new ApiError(403, "permission-denied", "Caller does not own this victimUserId.");
+  }
+
+  let arrayBuf;
+  try {
+    arrayBuf = await request.arrayBuffer();
+  } catch {
+    throw new ApiError(400, "invalid-argument", "Unable to read audio binary body.");
+  }
+
+  const audioBytes = new Uint8Array(arrayBuf);
+  if (audioBytes.byteLength === 0) {
+    throw new ApiError(400, "invalid-argument", "Audio payload is empty.");
+  }
+  if (audioBytes.byteLength > MAX_AUDIO_BYTES) {
+    throw new ApiError(413, "payload-too-large", "Audio recording exceeds 1.5 MB limit.");
+  }
+
+  const nowMs = deps.nowMs();
+  const insertResult = await deps.audioDb
+    .prepare(
+      `INSERT INTO emergency_audio (victim_user_id, session_id, filename, content_type, size_bytes, audio_blob, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(victim_user_id, session_id, filename) DO NOTHING`
+    )
+    .bind(victimUserId, sessionId, filename, "audio/mp4", audioBytes.byteLength, audioBytes, nowMs)
+    .run();
+
+  const stored = await deps.audioDb
+    .prepare(
+      `SELECT id, size_bytes FROM emergency_audio WHERE victim_user_id = ? AND session_id = ? AND filename = ? LIMIT 1`
+    )
+    .bind(victimUserId, sessionId, filename)
+    .first();
+
+  if (!stored) {
+    throw new ApiError(500, "storage-failed", "Failed to confirm emergency audio storage in D1.");
+  }
+
+  const inserted = Number(insertResult?.meta?.changes ?? 0) > 0;
+  const downloadPath =
+    `/audio/download?victimUserId=${encodeURIComponent(victimUserId)}` +
+    `&sessionId=${encodeURIComponent(sessionId)}` +
+    `&filename=${encodeURIComponent(filename)}`;
+
+  return jsonResponse(200, {
+    success: true,
+    alreadyUploaded: !inserted,
+    victimUserId,
+    sessionId,
+    filename,
+    sizeBytes: Number(stored.size_bytes ?? audioBytes.byteLength),
+    storagePath: `d1://emergency_audio/${victimUserId}/${sessionId}/${filename}`,
+    downloadPath,
+  });
+}
+
+async function handleAudioDownload(callerUid, url, deps) {
+  const victimUserId = validateSafeId(url.searchParams.get("victimUserId"), "victimUserId");
+  const sessionId = validateSessionId(url.searchParams.get("sessionId"));
+  const filename = validateAudioFilename(url.searchParams.get("filename"));
+
+  const [ownerUid, isAuthorizedGuardian] = await Promise.all([
+    deps.rtdb.get(`/user_owners/${victimUserId}`),
+    deps.rtdb.get(`/authorized_guardians/${victimUserId}/${callerUid}`),
+  ]);
+
+  if (ownerUid !== callerUid && isAuthorizedGuardian !== true) {
+    throw new ApiError(403, "permission-denied", "Not authorized to access this emergency recording.");
+  }
+
+  const row = await deps.audioDb
+    .prepare(
+      `SELECT content_type, size_bytes, audio_blob
+       FROM emergency_audio
+       WHERE victim_user_id = ? AND session_id = ? AND filename = ?
+       LIMIT 1`
+    )
+    .bind(victimUserId, sessionId, filename)
+    .first();
+
+  if (!row || row.audio_blob == null) {
+    throw new ApiError(404, "not-found", "Emergency audio recording not found.");
+  }
+
+  const audioBytes = normalizeAudioBytes(row.audio_blob);
+  return new Response(audioBytes, {
+    status: 200,
+    headers: {
+      "Content-Type": row.content_type || "audio/mp4",
+      "Content-Length": String(audioBytes.byteLength),
+      "Cache-Control": "private, no-store",
+      "Content-Disposition": `inline; filename="${filename}"`,
+    },
+  });
+}
+
 export async function handleRequest(request, env, overrides = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -623,7 +774,10 @@ export async function handleRequest(request, env, overrides = {}) {
     return jsonResponse(200, { ok: true, service: "emergency-sos-worker" });
   }
 
-  if (request.method !== "POST") {
+  const isAudioUpload = request.method === "POST" && path === "/audio/upload";
+  const isAudioDownload = request.method === "GET" && path === "/audio/download";
+
+  if (!isAudioDownload && request.method !== "POST") {
     return jsonResponse(405, { success: false, code: "method-not-allowed", message: "Method not allowed." });
   }
 
@@ -638,7 +792,6 @@ export async function handleRequest(request, env, overrides = {}) {
     const verifyFn = overrides.verifyIdToken || verifyFirebaseIdToken;
     const { uid: callerUid } = await verifyFn(idToken, projectId, overrides.authOptions);
 
-    const body = await parseJsonBody(request);
     const accessToken = overrides.accessToken || (await getGoogleAccessToken(env, overrides.fetchImpl));
     const rtdb = overrides.rtdb || new RtdbClient(databaseUrl, accessToken, overrides.fetchImpl);
     const deps = {
@@ -647,6 +800,17 @@ export async function handleRequest(request, env, overrides = {}) {
       sendFcm: overrides.sendFcm || sendMulticastFcmV1,
       nowMs: overrides.nowMs || (() => Date.now()),
     };
+
+    if (isAudioUpload) {
+      deps.audioDb = requireAudioDb(env, overrides);
+      return await handleAudioUpload(callerUid, request, url, deps);
+    }
+    if (isAudioDownload) {
+      deps.audioDb = requireAudioDb(env, overrides);
+      return await handleAudioDownload(callerUid, url, deps);
+    }
+
+    const body = await parseJsonBody(request);
 
     if (path === "/sos/notify") {
       return await handleSosNotify(callerUid, body, env, deps);

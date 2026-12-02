@@ -245,6 +245,38 @@ object FcmTokenManager {
     }
 
     /**
+     * Notifies linked guardians that an emergency audio recording is ready for playback.
+     * Deduplicated per `(sessionId)_audio` so each session's recording notifies at most once.
+     */
+    fun notifyGuardiansAudioReady(
+        context: Context,
+        victimUserId: String,
+        sessionId: String
+    ) {
+        val appContext = context.applicationContext
+        if (victimUserId.isBlank() || sessionId.isBlank()) return
+        if (!NetworkMonitor.isInternetAvailable(appContext)) return
+
+        val audioKey = "${sessionId}_audio"
+        if (!inFlightOrNotifiedSessions.add(audioKey)) return
+
+        val payload = JSONObject().apply {
+            put("victimUserId", victimUserId)
+            put("sessionId", sessionId)
+            put("eventType", "audio_ready")
+            put("timestamp", System.currentTimeMillis())
+        }
+
+        Log.d(TAG, "Dispatching /sos/notify (audio_ready) for victim=$victimUserId, session=$sessionId")
+        postToWorker(appContext, "/sos/notify", payload) { ok, _, errorMsg ->
+            if (!ok) {
+                inFlightOrNotifiedSessions.remove(audioKey)
+                Log.w(TAG, "Worker audio_ready notify failed for $victimUserId/$sessionId: $errorMsg")
+            }
+        }
+    }
+
+    /**
      * Refreshes an already-authorized guardian device's FCM token under
      * `guardians/{victimUserId}/{guardianUserId}_{deviceId}`.
      */

@@ -283,6 +283,23 @@ object SosStateManager {
     }
 
     /**
+     * Normalizes a phone number for deduplication and filters out blank/invalid entries.
+     */
+    fun normalizePhoneNumber(phone: String): String {
+        return phone.replace(Regex("[^0-9+]"), "")
+    }
+
+    fun filterValidUniqueContacts(contacts: List<Contact>): List<Contact> {
+        return contacts
+            .filter { contact ->
+                val normalized = normalizePhoneNumber(contact.phone)
+                val digitCount = normalized.count { it.isDigit() }
+                digitCount >= 7
+            }
+            .distinctBy { normalizePhoneNumber(it.phone) }
+    }
+
+    /**
      * Safely divides and sends an SMS message.
      * Guards against `SecurityException: getGroupIdLevel1` thrown by SmsManager.divideMessage()
      * or sendMultipartTextMessage() on some Android 10-15 OEM/dual-SIM devices without READ_PHONE_STATE.

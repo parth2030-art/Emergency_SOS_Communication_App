@@ -2,17 +2,23 @@ package com.example.emergencysoscommunicationapp
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.storage.FirebaseStorage
+import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Collections
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Manages the automatic, secure delivery of emergency audio recordings to guardians via Firebase Storage
- * and publishes delivery metadata to Firebase Realtime Database.
+ * Manages the automatic, secure delivery of emergency audio recordings to guardians via the
+ * authenticated Cloudflare Worker (D1 storage) and publishes delivery metadata to Firebase Realtime Database.
  * Handles offline pending queues, upload retry, and duplicate prevention.
  */
 object AudioDeliveryManager {
@@ -50,6 +56,16 @@ object AudioDeliveryManager {
 
     private val isUploading = AtomicBoolean(false)
     private val uploadedFiles = Collections.synchronizedSet(HashSet<String>())
+    private val uploadExecutor = Executors.newCachedThreadPool()
+
+    internal const val MAX_UPLOAD_BYTES = 1_500_000L
+
+    internal data class UploadResult(
+        val success: Boolean,
+        val storagePath: String = "",
+        val downloadUrl: String = "",
+        val errorMessage: String? = null
+    )
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_DELIVERY, Context.MODE_PRIVATE)
@@ -67,18 +83,26 @@ object AudioDeliveryManager {
         updateState(context, DeliveryState.RECORDING, "🎙️ Recording audio (up to 20s)...")
     }
 
+    internal fun validateRecordingFile(file: File): Boolean {
+        return file.exists() && file.isFile && file.length() > 0L
+    }
+
+    internal fun isAlreadyUploaded(filename: String): Boolean {
+        return uploadedFiles.contains(filename)
+    }
+
     /**
      * Called when a recording has been finalized.
      * Attempts immediate upload if online, or queues locally as PENDING if offline.
      */
     fun deliverRecording(context: Context, file: File, sessionId: String) {
-        if (!file.exists() || file.length() <= 0) {
+        if (!validateRecordingFile(file)) {
             Log.w(TAG, "Cannot deliver empty or non-existent recording file: ${file.name}")
             updateState(context, DeliveryState.FAILED, "Recording file empty or corrupted.")
             return
         }
 
-        if (uploadedFiles.contains(file.name)) {
+        if (isAlreadyUploaded(file.name)) {
             Log.d(TAG, "File ${file.name} was already uploaded. Skipping duplicate delivery.")
             return
         }
@@ -98,7 +122,71 @@ object AudioDeliveryManager {
         uploadAudioFile(appContext, file, sessionId, userId)
     }
 
+    internal fun buildAudioUploadUrl(baseUrl: String, userId: String, sessionId: String, filename: String): String {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        return "$cleanBase/audio/upload" +
+            "?victimUserId=${URLEncoder.encode(userId, "UTF-8")}" +
+            "&sessionId=${URLEncoder.encode(sessionId, "UTF-8")}" +
+            "&filename=${URLEncoder.encode(filename, "UTF-8")}"
+    }
+
+    internal fun buildAudioDownloadUrl(baseUrl: String, userId: String, sessionId: String, filename: String): String {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        return "$cleanBase/audio/download" +
+            "?victimUserId=${URLEncoder.encode(userId, "UTF-8")}" +
+            "&sessionId=${URLEncoder.encode(sessionId, "UTF-8")}" +
+            "&filename=${URLEncoder.encode(filename, "UTF-8")}"
+    }
+
+    private fun extractJsonStringField(json: String, key: String): String? {
+        val pattern = Regex(""""${Regex.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"""")
+        return pattern.find(json)?.groupValues?.getOrNull(1)
+            ?.replace("\\\"", "\"")
+            ?.replace("\\\\", "\\")
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractJsonBooleanField(json: String, key: String): Boolean {
+        val pattern = Regex(""""${Regex.escape(key)}"\s*:\s*(true|false)""")
+        return pattern.find(json)?.groupValues?.getOrNull(1) == "true"
+    }
+
+    internal fun parseUploadResponse(
+        responseCode: Int,
+        responseBody: String,
+        defaultStoragePath: String,
+        defaultDownloadUrl: String
+    ): UploadResult {
+        val ok = responseCode in 200..299 && extractJsonBooleanField(responseBody, "success")
+        if (!ok) {
+            val errMsg = extractJsonStringField(responseBody, "message")
+                ?: "Server error (HTTP $responseCode)"
+            return UploadResult(success = false, errorMessage = errMsg)
+        }
+        val storagePath = extractJsonStringField(responseBody, "storagePath") ?: defaultStoragePath
+        val downloadPath = extractJsonStringField(responseBody, "downloadPath")
+        val resolvedDownloadUrl = if (downloadPath != null) {
+            val base = defaultDownloadUrl.substringBefore("/audio/download")
+            "$base$downloadPath"
+        } else {
+            defaultDownloadUrl
+        }
+        return UploadResult(success = true, storagePath = storagePath, downloadUrl = resolvedDownloadUrl)
+    }
+
     private fun uploadAudioFile(context: Context, file: File, sessionId: String, userId: String) {
+        if (file.length() > MAX_UPLOAD_BYTES) {
+            Log.e(TAG, "Recording file exceeds ${MAX_UPLOAD_BYTES} bytes limit (${file.length()} bytes)")
+            updateState(context, DeliveryState.FAILED, "❌ Recording exceeds 1.5 MB upload limit")
+            return
+        }
+
+        val baseUrl = BuildConfig.SOS_WORKER_BASE_URL.trim().trimEnd('/')
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://")) {
+            updateState(context, DeliveryState.FAILED, "❌ Worker URL not configured • Tap to retry")
+            return
+        }
+
         if (isUploading.getAndSet(true)) {
             Log.w(TAG, "Upload already in progress. Queued for retry.")
             return
@@ -106,44 +194,81 @@ object AudioDeliveryManager {
 
         updateState(context, DeliveryState.UPLOADING, "⏳ Uploading recording to guardians...")
 
-        try {
-            val storage = FirebaseStorage.getInstance()
-            val storageRef = storage.reference
-                .child("emergency_recordings")
-                .child(userId)
-                .child(sessionId)
-                .child(file.name)
-
-            val fileUri = Uri.fromFile(file)
-            val uploadTask = storageRef.putFile(fileUri)
-
-            uploadTask.addOnProgressListener { taskSnapshot ->
-                val progress = if (taskSnapshot.totalByteCount > 0) {
-                    (100.0 * taskSnapshot.bytesTransferred / taskSnapshot.totalByteCount).toInt()
-                } else 0
-                lastStatusMessage = "⏳ Uploading recording ($progress%)..."
-                broadcastStateChange(context)
-            }.addOnSuccessListener {
-                Log.d(TAG, "Firebase Storage upload succeeded for ${file.name}. Retrieving download URL...")
-                storageRef.downloadUrl.addOnSuccessListener { downloadUrl ->
-                    publishAudioMetadata(context, file, sessionId, userId, storageRef.path, downloadUrl.toString())
-                }.addOnFailureListener { e ->
-                    Log.w(TAG, "Failed to get download URL, using storage path instead: ${e.message}")
-                    publishAudioMetadata(context, file, sessionId, userId, storageRef.path, null)
-                }
-            }.addOnFailureListener { e ->
+        SosStateManager.getFirebaseIdToken(context, forceRefresh = false) { idToken ->
+            if (idToken.isNullOrBlank()) {
                 isUploading.set(false)
-                Log.e(TAG, "Firebase Storage upload failed: ${e.message}", e)
-                updateState(
-                    context,
-                    DeliveryState.FAILED,
-                    "❌ Upload failed (${e.localizedMessage ?: "Network/Storage error"}) • Tap to retry"
-                )
+                updateState(context, DeliveryState.FAILED, "❌ Auth error • Tap to retry")
+                return@getFirebaseIdToken
             }
-        } catch (e: Exception) {
-            isUploading.set(false)
-            Log.e(TAG, "Exception during upload setup: ${e.message}", e)
-            updateState(context, DeliveryState.FAILED, "❌ Upload error • Tap to retry")
+
+            uploadExecutor.execute {
+                var conn: HttpURLConnection? = null
+                try {
+                    val uploadUrl = buildAudioUploadUrl(baseUrl, userId, sessionId, file.name)
+                    val defaultDownloadUrl = buildAudioDownloadUrl(baseUrl, userId, sessionId, file.name)
+                    val defaultStoragePath = "d1://emergency_audio/$userId/$sessionId/${file.name}"
+                    val totalBytes = file.length()
+
+                    conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        doOutput = true
+                        setFixedLengthStreamingMode(totalBytes)
+                        setRequestProperty("Authorization", "Bearer $idToken")
+                        setRequestProperty("Content-Type", "audio/mp4")
+                    }
+
+                    FileInputStream(file).use { input ->
+                        conn.outputStream.use { output ->
+                            val buffer = ByteArray(8192)
+                            var bytesSent = 0L
+                            var lastReportedProgress = -1
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                bytesSent += read
+                                if (totalBytes > 0) {
+                                    val progress = ((bytesSent * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                    if (progress != lastReportedProgress && (progress % 25 == 0 || progress == 100)) {
+                                        lastReportedProgress = progress
+                                        lastStatusMessage = "⏳ Uploading recording ($progress%)..."
+                                        broadcastStateChange(context)
+                                    }
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    val statusCode = conn.responseCode
+                    val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
+                    val responseText = stream?.let {
+                        BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+                    }.orEmpty()
+
+                    val parsed = parseUploadResponse(statusCode, responseText, defaultStoragePath, defaultDownloadUrl)
+                    if (parsed.success) {
+                        Log.d(TAG, "Worker D1 upload succeeded for ${file.name}")
+                        publishAudioMetadata(context, file, sessionId, userId, parsed.storagePath, parsed.downloadUrl)
+                    } else {
+                        isUploading.set(false)
+                        Log.e(TAG, "Worker D1 upload failed: ${parsed.errorMessage}")
+                        updateState(
+                            context,
+                            DeliveryState.FAILED,
+                            "❌ Upload failed (${parsed.errorMessage ?: "Server error"}) • Tap to retry"
+                        )
+                    }
+                } catch (e: Exception) {
+                    isUploading.set(false)
+                    Log.e(TAG, "Exception during Worker D1 upload: ${e.message}", e)
+                    updateState(context, DeliveryState.FAILED, "❌ Upload error • Tap to retry")
+                } finally {
+                    conn?.disconnect()
+                }
+            }
         }
     }
 
@@ -197,6 +322,7 @@ object AudioDeliveryManager {
 
                     Log.d(TAG, "Emergency audio recording delivered successfully: ${file.name}")
                     updateState(context, DeliveryState.SENT, "✓ Recording Delivered to Guardians")
+                    FcmTokenManager.notifyGuardiansAudioReady(context, userId, sessionId)
                 }
                 .addOnFailureListener { e ->
                     isUploading.set(false)
@@ -226,6 +352,100 @@ object AudioDeliveryManager {
         } else {
             clearPendingFile(appContext)
             updateState(appContext, DeliveryState.IDLE, "")
+        }
+    }
+
+    internal fun buildCacheAudioFile(cacheDir: File, downloadUrl: String): File {
+        val audioCacheDir = File(cacheDir, "sos_audio_cache")
+        if (!audioCacheDir.exists()) {
+            audioCacheDir.mkdirs()
+        }
+        val safeKey = Integer.toHexString(downloadUrl.hashCode())
+        return File(audioCacheDir, "guardian_audio_$safeKey.m4a")
+    }
+
+    fun downloadAuthenticatedAudioToCache(
+        context: Context,
+        downloadUrl: String,
+        onComplete: (File?, String?) -> Unit
+    ) {
+        val appContext = context.applicationContext
+        val cleanUrl = downloadUrl.trim()
+        if (!cleanUrl.startsWith("https://")) {
+            onComplete(null, "Invalid audio download URL")
+            return
+        }
+
+        val cacheFile = buildCacheAudioFile(appContext.cacheDir, cleanUrl)
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            onComplete(cacheFile, null)
+            return
+        }
+
+        SosStateManager.getFirebaseIdToken(appContext, forceRefresh = false) { idToken ->
+            if (idToken.isNullOrBlank()) {
+                onComplete(null, "Firebase authentication failed")
+                return@getFirebaseIdToken
+            }
+
+            uploadExecutor.execute {
+                var conn: HttpURLConnection? = null
+                val tempFile = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                try {
+                    conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        setRequestProperty("Authorization", "Bearer $idToken")
+                    }
+
+                    val statusCode = conn.responseCode
+                    if (statusCode !in 200..299) {
+                        val errBody = conn.errorStream?.let {
+                            BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+                        }.orEmpty()
+                        val msg = try {
+                            JSONObject(errBody).optString("message").takeIf { it.isNotBlank() }
+                        } catch (_: Exception) {
+                            null
+                        } ?: "Download failed (HTTP $statusCode)"
+                        tempFile.delete()
+                        onComplete(null, msg)
+                        return@execute
+                    }
+
+                    conn.inputStream.use { input ->
+                        tempFile.outputStream().use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    if (!tempFile.exists() || tempFile.length() <= 0L) {
+                        tempFile.delete()
+                        onComplete(null, "Downloaded audio file is empty")
+                        return@execute
+                    }
+
+                    if (cacheFile.exists()) cacheFile.delete()
+                    if (!tempFile.renameTo(cacheFile)) {
+                        tempFile.copyTo(cacheFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                    onComplete(cacheFile, null)
+                } catch (e: Exception) {
+                    tempFile.delete()
+                    Log.e(TAG, "Authenticated audio download failed: ${e.message}", e)
+                    onComplete(null, "Network error: ${e.localizedMessage ?: "Download failed"}")
+                } finally {
+                    conn?.disconnect()
+                }
+            }
         }
     }
 

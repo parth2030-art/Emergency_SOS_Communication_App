@@ -5,3 +5,9 @@ compatibility_date = "2024-11-01"
 [vars]
 FIREBASE_PROJECT_ID = "emergency-sos-a3449"
 FIREBASE_DATABASE_URL = "https://emergency-sos-a3449-default-rtdb.firebaseio.com/"
+
+[[d1_databases]]
+binding = "AUDIO_DB"
+database_name = "emergency-sos-audio"
+database_id = "d8cec673-e112-49a3-82ec-06d7e479eb77"
+migrations_dir = "migrations"

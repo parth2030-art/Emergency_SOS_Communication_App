@@ -144,7 +144,7 @@ object BatteryAlertManager {
             return false
         }
 
-        val uniqueContacts = contacts.distinctBy { it.phone.replace(Regex("[^0-9+]"), "") }
+        val uniqueContacts = SosStateManager.filterValidUniqueContacts(contacts)
         if (uniqueContacts.isEmpty()) {
             Log.w(TAG, "No valid emergency phone numbers found")
             return false

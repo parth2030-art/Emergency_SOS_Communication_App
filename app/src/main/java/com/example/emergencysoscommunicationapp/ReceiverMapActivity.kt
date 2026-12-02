@@ -194,6 +194,8 @@ class ReceiverMapActivity : AppCompatActivity() {
         senderUserId = if (!extraUser.isNullOrBlank()) extraUser.trim() else "user_1"
         sosSessionId = if (!extraSession.isNullOrBlank()) extraSession.trim() else ""
 
+        findViewById<TextView>(R.id.txtTitle)?.text = "Tracking: $senderUserId"
+
         Log.d("SOS_NOTIFICATION", "senderUserId=$senderUserId")
         Log.d("SOS_NOTIFICATION", "sosSessionId=$sosSessionId")
 
@@ -698,35 +700,60 @@ class ReceiverMapActivity : AppCompatActivity() {
     private fun toggleAudioPlayback(downloadUrl: String?, btnPlay: MaterialButton) {
         if (isAudioPlaying) {
             stopAudioPlayback(btnPlay)
-        } else {
-            if (downloadUrl.isNullOrEmpty()) {
-                Toast.makeText(this, "Audio recording URL unavailable or pending upload", Toast.LENGTH_SHORT).show()
-                return
-            }
-            try {
-                audioPlayer?.release()
-                audioPlayer = MediaPlayer().apply {
-                    setDataSource(downloadUrl)
-                    setOnPreparedListener {
-                        start()
-                        isAudioPlaying = true
-                        btnPlay.text = "Stop"
-                        btnPlay.setIconResource(R.drawable.ic_stop)
-                    }
-                    setOnCompletionListener {
-                        stopAudioPlayback(btnPlay)
-                    }
-                    setOnErrorListener { _, _, _ ->
-                        stopAudioPlayback(btnPlay)
-                        Toast.makeText(this@ReceiverMapActivity, "Failed to stream emergency audio", Toast.LENGTH_SHORT).show()
-                        true
-                    }
-                    prepareAsync()
+            return
+        }
+        if (downloadUrl.isNullOrEmpty()) {
+            Toast.makeText(this, "Audio recording URL unavailable or pending upload", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        btnPlay.isEnabled = false
+        btnPlay.text = "Loading..."
+
+        AudioDeliveryManager.downloadAuthenticatedAudioToCache(this, downloadUrl) { cachedFile, errorMsg ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                btnPlay.isEnabled = true
+
+                if (cachedFile == null || !cachedFile.exists()) {
+                    btnPlay.text = "Play"
+                    Toast.makeText(
+                        this@ReceiverMapActivity,
+                        errorMsg ?: "Failed to download emergency audio",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@runOnUiThread
                 }
-            } catch (e: Exception) {
-                Log.e("ReceiverMapActivity", "Error playing emergency audio: ${e.message}", e)
-                Toast.makeText(this, "Playback error: ${e.message}", Toast.LENGTH_SHORT).show()
-                stopAudioPlayback(btnPlay)
+
+                try {
+                    audioPlayer?.release()
+                    audioPlayer = MediaPlayer().apply {
+                        setDataSource(cachedFile.absolutePath)
+                        setOnPreparedListener {
+                            start()
+                            isAudioPlaying = true
+                            btnPlay.text = "Stop"
+                            btnPlay.setIconResource(R.drawable.ic_stop)
+                        }
+                        setOnCompletionListener {
+                            stopAudioPlayback(btnPlay)
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            stopAudioPlayback(btnPlay)
+                            Toast.makeText(
+                                this@ReceiverMapActivity,
+                                "Failed to play emergency audio",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            true
+                        }
+                        prepareAsync()
+                    }
+                } catch (e: Exception) {
+                    Log.e("ReceiverMapActivity", "Error playing emergency audio: ${e.message}", e)
+                    Toast.makeText(this@ReceiverMapActivity, "Playback error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    stopAudioPlayback(btnPlay)
+                }
             }
         }
     }

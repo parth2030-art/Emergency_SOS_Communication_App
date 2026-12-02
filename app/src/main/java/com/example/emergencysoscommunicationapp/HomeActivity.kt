@@ -613,7 +613,12 @@ class HomeActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
-        val uniqueContacts = contacts.distinctBy { normalizePhone(it.phone) }
+        val uniqueContacts = SosStateManager.filterValidUniqueContacts(contacts)
+        if (uniqueContacts.isEmpty()) {
+            Toast.makeText(this, "No valid emergency contact numbers saved", Toast.LENGTH_SHORT).show()
+            Log.w("SOS_NOTIFICATION", "All saved contacts had invalid/empty phone numbers")
+            return
+        }
         val userId = SosStateManager.getUserId(this)
 
         val dispatchSmsWithLocation = { location: android.location.Location? ->
@@ -627,6 +632,8 @@ class HomeActivity : AppCompatActivity() {
                 """
 🚨 EMERGENCY SOS 🚨
 
+Sender: $userId
+Session: $currentSessionId
 $customMsg
 
 Initial Location Pin:
@@ -641,6 +648,8 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
                 """
 🚨 EMERGENCY SOS 🚨
 
+Sender: $userId
+Session: $currentSessionId
 $customMsg
 
 Last Known Location [Cached at $cachedTime]:
@@ -653,6 +662,8 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
                 """
 🚨 EMERGENCY SOS 🚨
 
+Sender: $userId
+Session: $currentSessionId
 $customMsg
 
 Location unavailable. View Live Track when online:

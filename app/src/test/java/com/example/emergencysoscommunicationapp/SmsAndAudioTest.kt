@@ -108,4 +108,118 @@ class SmsAndAudioTest {
         assertEquals("sos_route_history/user_abc12345/sos_1002/audioRecording", path2)
         assertNotEquals(path1, path2)
     }
+
+    @Test
+    fun `filterValidUniqueContacts removes invalid numbers and deduplicates formatted duplicates`() {
+        val contacts = listOf(
+            Contact("Alice", "+91 98765-43210", "Sister"),
+            Contact("Alice Duplicate", "+919876543210", "Sister"),
+            Contact("Blank", "   ", "Friend"),
+            Contact("Too Short", "12345", "Other"),
+            Contact("Bob", "9876500000", "Brother")
+        )
+        val filtered = SosStateManager.filterValidUniqueContacts(contacts)
+        assertEquals(2, filtered.size)
+        assertEquals("Alice", filtered[0].name)
+        assertEquals("Bob", filtered[1].name)
+    }
+
+    @Test
+    fun `parseSessionIdFromFilename preserves full sos timestamp session id`() {
+        assertEquals(
+            "sos_1712345678901",
+            AudioRecordingManager.parseSessionIdFromFilename("SOS_AUDIO_sos_1712345678901_1712345699999")
+        )
+        assertEquals(
+            "manual",
+            AudioRecordingManager.parseSessionIdFromFilename("SOS_AUDIO_manual_1712345699999")
+        )
+    }
+
+    @Test
+    fun `validateRecordingFile rejects missing or empty files and accepts non-empty files`() {
+        val missing = java.io.File("non_existent_audio_test_file.m4a")
+        assertFalse(AudioDeliveryManager.validateRecordingFile(missing))
+
+        val empty = java.io.File.createTempFile("sos_empty_", ".m4a")
+        val valid = java.io.File.createTempFile("sos_valid_", ".m4a")
+        try {
+            assertFalse(AudioDeliveryManager.validateRecordingFile(empty))
+            valid.writeBytes(byteArrayOf(1, 2, 3, 4))
+            assertTrue(AudioDeliveryManager.validateRecordingFile(valid))
+        } finally {
+            empty.delete()
+            valid.delete()
+        }
+    }
+
+    @Test
+    fun `audio_ready notification uses separate dedupe key from sos_active`() {
+        val sosKey = FirebaseMessagingService.buildDedupeKey("user_a", "sos_1001")
+        val audioKey = FirebaseMessagingService.buildDedupeKey("user_a", "sos_1001_audio")
+        assertNotEquals(sosKey, audioKey)
+    }
+
+    @Test
+    fun `AudioDeliveryManager upload and download URLs encode session and filename`() {
+        val uploadUrl = AudioDeliveryManager.buildAudioUploadUrl(
+            "https://emergency-sos-worker.figmaparth0.workers.dev/",
+            "user_v1",
+            "sos_1001",
+            "SOS_AUDIO_sos_1001_999.m4a"
+        )
+        val downloadUrl = AudioDeliveryManager.buildAudioDownloadUrl(
+            "https://emergency-sos-worker.figmaparth0.workers.dev",
+            "user_v1",
+            "sos_1001",
+            "SOS_AUDIO_sos_1001_999.m4a"
+        )
+        assertTrue(uploadUrl.startsWith("https://emergency-sos-worker.figmaparth0.workers.dev/audio/upload?"))
+        assertTrue(uploadUrl.contains("victimUserId=user_v1"))
+        assertTrue(uploadUrl.contains("sessionId=sos_1001"))
+        assertTrue(downloadUrl.startsWith("https://emergency-sos-worker.figmaparth0.workers.dev/audio/download?"))
+    }
+
+    @Test
+    fun `AudioDeliveryManager parseUploadResponse handles success and failure for retries`() {
+        val okResult = AudioDeliveryManager.parseUploadResponse(
+            200,
+            """{"success":true,"storagePath":"d1://emergency_audio/u1/sos_1/f.m4a","downloadPath":"/audio/download?victimUserId=u1&sessionId=sos_1&filename=f.m4a"}""",
+            "d1://default",
+            "https://emergency-sos-worker.figmaparth0.workers.dev/audio/download?victimUserId=u1&sessionId=sos_1&filename=f.m4a"
+        )
+        assertTrue(okResult.success)
+        assertEquals("d1://emergency_audio/u1/sos_1/f.m4a", okResult.storagePath)
+        assertEquals(
+            "https://emergency-sos-worker.figmaparth0.workers.dev/audio/download?victimUserId=u1&sessionId=sos_1&filename=f.m4a",
+            okResult.downloadUrl
+        )
+
+        val failResult = AudioDeliveryManager.parseUploadResponse(
+            413,
+            """{"success":false,"code":"payload-too-large","message":"Audio recording exceeds 1.5 MB limit."}""",
+            "d1://default",
+            "https://emergency-sos-worker.figmaparth0.workers.dev/audio/download"
+        )
+        assertFalse(failResult.success)
+        assertEquals("Audio recording exceeds 1.5 MB limit.", failResult.errorMessage)
+    }
+
+    @Test
+    fun `AudioDeliveryManager buildCacheAudioFile creates deterministic app-private cache path`() {
+        val tempDir = java.io.File.createTempFile("cache_root_", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val url = "https://emergency-sos-worker.figmaparth0.workers.dev/audio/download?victimUserId=u1&sessionId=sos_1&filename=f.m4a"
+            val f1 = AudioDeliveryManager.buildCacheAudioFile(tempDir, url)
+            val f2 = AudioDeliveryManager.buildCacheAudioFile(tempDir, url)
+            assertEquals(f1.absolutePath, f2.absolutePath)
+            assertTrue(f1.parentFile?.name == "sos_audio_cache")
+            assertTrue(f1.name.endsWith(".m4a"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -53,7 +53,7 @@ object AudioRecordingManager {
         private set
 
     private var mediaRecorder: MediaRecorder? = null
-    private val autoStopHandler = Handler(Looper.getMainLooper())
+    private val autoStopHandler by lazy { Handler(Looper.getMainLooper()) }
     private var autoStopRunnable: Runnable? = null
 
     /**
@@ -240,9 +240,8 @@ object AudioRecordingManager {
                 val formattedDuration = formatDuration(durationMs)
                 val formattedSize = formatFileSize(file.length())
 
-                // Parse session id from filename if present
-                val parts = file.nameWithoutExtension.split("_")
-                val sessionId = if (parts.size >= 3) parts[2] else "General"
+                // Parse session id from filename: SOS_AUDIO_<sessionId>_<timestamp>
+                val sessionId = parseSessionIdFromFilename(file.nameWithoutExtension)
 
                 AudioRecordingItem(
                     file = file,
@@ -300,6 +299,16 @@ object AudioRecordingManager {
             } catch (e: Exception) {
                 // Ignore
             }
+        }
+    }
+
+    internal fun parseSessionIdFromFilename(nameWithoutExtension: String): String {
+        val withoutPrefix = nameWithoutExtension.removePrefix("SOS_AUDIO_")
+        val lastUnderscore = withoutPrefix.lastIndexOf('_')
+        return if (lastUnderscore > 0) {
+            withoutPrefix.substring(0, lastUnderscore).ifBlank { "General" }
+        } else {
+            "General"
         }
     }
 

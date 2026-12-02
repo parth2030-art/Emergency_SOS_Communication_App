@@ -1366,6 +1366,291 @@ test("Uncertain guardian write preserves another request's matching guardian rec
   assert.deepEqual(await rtdb.get("/guardians/user_victim01/user_guard1_dev_1"), otherRequestGuardian);
 });
 
+test("POST /sos/notify supports audio_ready eventType and deduplicates separately from sos_active", async () => {
+  const rtdb = new InMemoryRtdb({
+    user_owners: { user_victim01: "uid_victim" },
+    authorized_guardians: { user_victim01: { uid_g1: true } },
+    guardians: {
+      user_victim01: {
+        user_g1_dev1: {
+          guardianUserId: "user_g1",
+          ownerAuthUid: "uid_g1",
+          deviceId: "dev1",
+          token: "tok_guardian_12345678901234567890",
+        },
+      },
+    },
+  });
+  const sentPayloads = [];
+  const mockSendFcm = async (_proj, _tok, entries, payload) => {
+    sentPayloads.push({ entries, payload });
+    return {
+      successCount: entries.length,
+      failureCount: 0,
+      deliveredKeys: entries.map((e) => e.guardianKey),
+      staleGuardianKeys: [],
+    };
+  };
+
+  const makeReq = (eventType) =>
+    new Request("https://worker.test/sos/notify", {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_victim", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        victimUserId: "user_victim01",
+        sessionId: "sos_9001",
+        ...(eventType ? { eventType } : {}),
+      }),
+    });
+
+  const sosResp = await handleRequest(makeReq("sos_active"), ENV, {
+    verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }),
+    accessToken: "mock",
+    rtdb,
+    sendFcm: mockSendFcm,
+  });
+  assert.equal(sosResp.status, 200);
+  const sosBody = await sosResp.json();
+  assert.equal(sosBody.success, true);
+  assert.equal(sosBody.successCount, 1);
+
+  const audioResp = await handleRequest(makeReq("audio_ready"), ENV, {
+    verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }),
+    accessToken: "mock",
+    rtdb,
+    sendFcm: mockSendFcm,
+  });
+  assert.equal(audioResp.status, 200);
+  const audioBody = await audioResp.json();
+  assert.equal(audioBody.success, true);
+  assert.equal(audioBody.successCount, 1);
+  assert.equal(sentPayloads.length, 2);
+  assert.equal(sentPayloads[1].payload.eventType, "audio_ready");
+  assert.match(sentPayloads[1].payload.title, /Audio/i);
+
+  const dupAudioResp = await handleRequest(makeReq("audio_ready"), ENV, {
+    verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }),
+    accessToken: "mock",
+    rtdb,
+    sendFcm: mockSendFcm,
+  });
+  assert.equal(dupAudioResp.status, 200);
+  const dupBody = await dupAudioResp.json();
+  assert.equal(dupBody.duplicateSuppressed, true);
+  assert.equal(sentPayloads.length, 2);
+});
+
+test("POST /sos/notify denies unauthorized caller for audio_ready", async () => {
+  const rtdb = new InMemoryRtdb({
+    user_owners: { user_victim01: "uid_victim" },
+  });
+  const resp = await handleRequest(
+    new Request("https://worker.test/sos/notify", {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_attacker", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        victimUserId: "user_victim01",
+        sessionId: "sos_9002",
+        eventType: "audio_ready",
+      }),
+    }),
+    ENV,
+    {
+      verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }),
+      accessToken: "mock",
+      rtdb,
+    }
+  );
+  assert.equal(resp.status, 403);
+});
+
+class InMemoryAudioD1 {
+  constructor() {
+    this.rows = new Map();
+    this.nextId = 1;
+  }
+
+  prepare(sql) {
+    const self = this;
+    return {
+      bind(...args) {
+        return {
+          async run() {
+            if (sql.includes("INSERT INTO emergency_audio")) {
+              const [victim_user_id, session_id, filename, content_type, size_bytes, audio_blob, created_at] = args;
+              const key = `${victim_user_id}::${session_id}::${filename}`;
+              if (self.rows.has(key)) {
+                return { success: true, meta: { changes: 0 } };
+              }
+              self.rows.set(key, {
+                id: self.nextId++,
+                victim_user_id,
+                session_id,
+                filename,
+                content_type,
+                size_bytes,
+                audio_blob: new Uint8Array(audio_blob),
+                created_at,
+              });
+              return { success: true, meta: { changes: 1 } };
+            }
+            throw new Error(`Unsupported run SQL: ${sql}`);
+          },
+          async first() {
+            if (sql.includes("SELECT") && sql.includes("FROM emergency_audio")) {
+              const [victim_user_id, session_id, filename] = args;
+              const key = `${victim_user_id}::${session_id}::${filename}`;
+              return self.rows.get(key) || null;
+            }
+            throw new Error(`Unsupported first SQL: ${sql}`);
+          },
+        };
+      },
+    };
+  }
+}
+
+test("D1 audio upload, duplicate idempotency, authorized guardian download, and binary integrity", async () => {
+  const rtdb = new InMemoryRtdb({
+    user_owners: { user_victim01: "uid_victim" },
+    authorized_guardians: { user_victim01: { uid_guard1: true } },
+  });
+  const audioDb = new InMemoryAudioD1();
+  const sampleBytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0x01, 0xff]);
+  const uploadUrl =
+    "https://worker.test/audio/upload?victimUserId=user_victim01&sessionId=sos_5001&filename=SOS_AUDIO_sos_5001_1234.m4a";
+
+  // 1. Successful upload by owner
+  const uploadResp = await handleRequest(
+    new Request(uploadUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_victim", "Content-Type": "audio/mp4" },
+      body: sampleBytes,
+    }),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(uploadResp.status, 200);
+  const uploadBody = await uploadResp.json();
+  assert.equal(uploadBody.success, true);
+  assert.equal(uploadBody.alreadyUploaded, false);
+  assert.equal(uploadBody.sizeBytes, sampleBytes.byteLength);
+
+  // 2. Duplicate upload is idempotent
+  const dupResp = await handleRequest(
+    new Request(uploadUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_victim", "Content-Type": "audio/mp4" },
+      body: sampleBytes,
+    }),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(dupResp.status, 200);
+  const dupBody = await dupResp.json();
+  assert.equal(dupBody.success, true);
+  assert.equal(dupBody.alreadyUploaded, true);
+
+  // 3. Authorized guardian download + binary integrity + headers
+  const downloadResp = await handleRequest(
+    new Request(`https://worker.test${uploadBody.downloadPath}`, {
+      method: "GET",
+      headers: { Authorization: "Bearer tok_uid_guard1" },
+    }),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(downloadResp.status, 200);
+  assert.equal(downloadResp.headers.get("Content-Type"), "audio/mp4");
+  assert.equal(downloadResp.headers.get("Cache-Control"), "private, no-store");
+  const downloadedBytes = new Uint8Array(await downloadResp.arrayBuffer());
+  assert.deepEqual(downloadedBytes, sampleBytes);
+});
+
+test("D1 audio rejects oversized file, invalid token, wrong owner, unauthorized download, and missing recording", async () => {
+  const rtdb = new InMemoryRtdb({
+    user_owners: { user_victim01: "uid_victim" },
+    authorized_guardians: { user_victim01: { uid_guard1: true } },
+  });
+  const audioDb = new InMemoryAudioD1();
+  const baseUploadUrl =
+    "https://worker.test/audio/upload?victimUserId=user_victim01&sessionId=sos_5002&filename=SOS_AUDIO_sos_5002_1234.m4a";
+
+  // Oversized (> 1.5 MB)
+  const oversized = new Uint8Array(1_500_001);
+  const oversizeResp = await handleRequest(
+    new Request(baseUploadUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_victim", "Content-Type": "audio/mp4" },
+      body: oversized,
+    }),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(oversizeResp.status, 413);
+
+  // Invalid token
+  const invalidTokResp = await handleRequest(
+    new Request(baseUploadUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer bad_token", "Content-Type": "audio/mp4" },
+      body: new Uint8Array([1, 2, 3, 4]),
+    }),
+    ENV,
+    {
+      verifyIdToken: async () => {
+        throw new Error("Invalid Firebase ID token");
+      },
+      accessToken: "mock",
+      rtdb,
+      audioDb,
+    }
+  );
+  assert.equal(invalidTokResp.status, 500);
+
+  // Wrong owner on upload
+  const wrongOwnerResp = await handleRequest(
+    new Request(baseUploadUrl, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_uid_attacker", "Content-Type": "audio/mp4" },
+      body: new Uint8Array([1, 2, 3, 4]),
+    }),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(wrongOwnerResp.status, 403);
+
+  // Unauthorized download
+  const unauthDownloadResp = await handleRequest(
+    new Request(
+      "https://worker.test/audio/download?victimUserId=user_victim01&sessionId=sos_5002&filename=SOS_AUDIO_sos_5002_1234.m4a",
+      {
+        method: "GET",
+        headers: { Authorization: "Bearer tok_uid_attacker" },
+      }
+    ),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(unauthDownloadResp.status, 403);
+
+  // Missing recording (authorized guardian)
+  const missingResp = await handleRequest(
+    new Request(
+      "https://worker.test/audio/download?victimUserId=user_victim01&sessionId=sos_5002&filename=SOS_AUDIO_sos_5002_9999.m4a",
+      {
+        method: "GET",
+        headers: { Authorization: "Bearer tok_uid_guard1" },
+      }
+    ),
+    ENV,
+    { verifyIdToken: async (tok) => ({ uid: tok.replace("tok_", "") }), accessToken: "mock", rtdb, audioDb }
+  );
+  assert.equal(missingResp.status, 404);
+});
+
+
+
 
 
 
