@@ -112,6 +112,106 @@
                 android:visibility="gone"
                 android:gravity="center"/>
 
+            <!-- SOS Route History Summary Section -->
+            <LinearLayout
+                android:id="@+id/layoutRouteSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_status_pill"
+                android:backgroundTint="#F6F7FB"
+                android:padding="10dp"
+                android:layout_marginTop="10dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="SOS ROUTE HISTORY"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/medium_gray"/>
+
+                    <TextView
+                        android:id="@+id/txtRouteStatusBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="ACTIVE"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/success_green"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="2dp"
+                        android:background="@drawable/bg_status_pill"
+                        android:backgroundTint="@color/success_green_bg"/>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnFitRoute"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="0dp"
+                        android:layout_marginStart="6dp"
+                        android:text="Fit Route"
+                        android:textSize="11sp"/>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtRouteDistance"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Approx. Distance: 0 m"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/dark_gray"
+                    android:layout_marginTop="4dp"/>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="4dp">
+
+                    <TextView
+                        android:id="@+id/txtRouteStartedAt"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Started: --"
+                        android:textSize="11sp"
+                        android:textColor="@color/medium_gray"/>
+
+                    <TextView
+                        android:id="@+id/txtRouteStoppedAt"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Stopped: Ongoing"
+                        android:textSize="11sp"
+                        android:textColor="@color/medium_gray"
+                        android:gravity="end"/>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/txtRouteLegend"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Green: Start  •  Red: Live  •  Dark Red: End  •  Blue: You"
+                    android:textSize="10sp"
+                    android:textColor="@color/medium_gray"
+                    android:layout_marginTop="4dp"/>
+            </LinearLayout>
+
             <!-- Emergency Audio Recording Section -->
             <LinearLayout
                 android:id="@+id/layoutAudioRecording"

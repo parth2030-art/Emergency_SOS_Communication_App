@@ -54,10 +54,14 @@ object ContactStorage {
         if (json == null)
             return emptyList()
 
-        val type =
-            object : TypeToken<List<Contact>>() {}.type
+        return try {
+            val type =
+                object : TypeToken<List<Contact>>() {}.type
 
-        return Gson().fromJson(json, type)
+            Gson().fromJson(json, type) ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     fun updateContact(

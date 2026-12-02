@@ -1,13 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
--->
+<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="file" path="emergency_recordings" />
+    <exclude domain="sharedpref" path="SOS_STATE_PREFS.xml" />
+    <exclude domain="sharedpref" path="OFFLINE_SOS_PREFS.xml" />
+    <exclude domain="sharedpref" path="OFFLINE_LOCATION_QUEUE_PREFS.xml" />
+    <exclude domain="sharedpref" path="SOS_AUDIO_DELIVERY_PREFS.xml" />
+    <exclude domain="sharedpref" path="SOS_ROUTE_HISTORY_PREFS.xml" />
+    <exclude domain="sharedpref" path="PROCESSED_SOS_SESSIONS.xml" />
+    <exclude domain="sharedpref" path="SOS_WORKER_NOTIFIED_PREFS.xml" />
 </full-backup-content>

@@ -151,8 +151,13 @@ class LocationActivity : BaseActivity() {
         val wasSosActive = SosStateManager.isSosActive(this)
         if (wasSosActive) {
             val userId = SosStateManager.getUserId(this)
+            val sessionId = SosStateManager.getActiveSessionId(this)
+            val endLat = if (SosRouteHistoryManager.isValidCoordinate(latitude, longitude)) latitude else null
+            val endLng = if (SosRouteHistoryManager.isValidCoordinate(latitude, longitude)) longitude else null
+            SosRouteHistoryManager.stopRouteSession(this, userId, sessionId, endLat, endLng)
+
             SosStateManager.setSosInactive(this)
-            SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId)
+            SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId, this)
             SosStateManager.stopSosService(this)
             Log.d("SOS_FIREBASE", "LocationActivity synchronized SOS stop to Firebase and Service for $userId")
             Toast.makeText(this, "Live Location Sharing Stopped", Toast.LENGTH_SHORT).show()
@@ -217,7 +222,7 @@ class LocationActivity : BaseActivity() {
                 "sessionId" to sessionId,
                 "senderUserId" to userId
             )
-            database.setValue(locationData)
+            database.updateChildren(locationData)
                 .addOnSuccessListener {
                     Log.d("SOS_FIREBASE", "LocationActivity uploaded live SOS coordinates: lat=$latitude, lng=$longitude")
                 }
@@ -235,6 +240,16 @@ class LocationActivity : BaseActivity() {
                         )
                     )
                 }
+
+            SosRouteHistoryManager.recordRoutePoint(
+                context = this,
+                userId = userId,
+                sessionId = sessionId,
+                latitude = latitude,
+                longitude = longitude,
+                timestamp = timestamp,
+                enqueueOnFailure = false
+            )
         }
     }
 

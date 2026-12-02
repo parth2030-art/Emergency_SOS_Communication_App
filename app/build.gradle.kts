@@ -12,6 +12,7 @@ if (localPropertiesFile.exists()) {
     localPropertiesFile.inputStream().use { localProperties.load(it) }
 }
 val stadiaApiKey = localProperties.getProperty("STADIA_MAPS_API_KEY") ?: "YOUR_STADIA_MAPS_API_KEY"
+val sosWorkerBaseUrl = localProperties.getProperty("SOS_WORKER_BASE_URL") ?: "https://emergency-sos-worker.workers.dev"
 
 android {
     namespace = "com.example.emergencysoscommunicationapp"
@@ -28,6 +29,7 @@ android {
             "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "STADIA_MAPS_API_KEY", "\"$stadiaApiKey\"")
+        buildConfigField("String", "SOS_WORKER_BASE_URL", "\"$sosWorkerBaseUrl\"")
     }
 
     buildTypes {
@@ -51,6 +53,7 @@ dependencies {
 
     implementation(platform(libs.firebase.bom))
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation(libs.firebase.auth)
     implementation(libs.firebase.database)
     implementation(libs.firebase.messaging)
     implementation(libs.firebase.storage)

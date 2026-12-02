@@ -1,3 +1,4 @@
+
 package com.example.emergencysoscommunicationapp
 
 import android.app.Application
@@ -12,21 +13,31 @@ class EmergencySosApplication : Application() {
         val sharedPrefs = getSharedPreferences("osmdroid", MODE_PRIVATE)
         val configuration = Configuration.getInstance()
 
-        // Set policy-compliant User-Agent identifying the application first
         configuration.userAgentValue =
-            "EmergencySOSCommunicationApp/1.0 (com.example.emergencysoscommunicationapp; contact: figmaparth0@gmail.com)"
+            "EmergencySOSCommunicationApp/1.0 (com.example.emergencysoscommunicationapp)"
 
-        // Load OSMDroid settings safely from SharedPreferences
         configuration.load(applicationContext, sharedPrefs)
 
-        // Sync pending offline location queue on startup if internet is available
+        // Use the online Firebase project (no local emulator connection).
+
+        // Initialize Firebase Authentication and ownership registration.
+        SosStateManager.ensureFirebaseAuth(this) { authUid ->
+            if (authUid != null) {
+                Log.d("EmergencySosApp", "Firebase auth ready on startup")
+            } else {
+                Log.w("EmergencySosApp", "Firebase auth unavailable; will retry")
+            }
+        }
+
+        // Sync pending offline locations.
         try {
-            if (NetworkMonitor.isInternetAvailable(this) && OfflineLocationQueue.hasQueuedLocations(this)) {
-                Log.d("EmergencySosApp", "Pending offline locations detected on app startup. Syncing to Firebase.")
+            if (NetworkMonitor.isInternetAvailable(this) &&
+                OfflineLocationQueue.hasQueuedLocations(this)
+            ) {
                 OfflineLocationQueue.syncQueueToFirebase(this)
             }
         } catch (e: Exception) {
-            Log.e("EmergencySosApp", "Error syncing offline queue on startup: ${e.message}")
+            Log.e("EmergencySosApp", "Offline queue sync error", e)
         }
     }
 }

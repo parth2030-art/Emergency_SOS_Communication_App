@@ -147,6 +147,10 @@ object AudioDeliveryManager {
         }
     }
 
+    internal fun buildSessionAudioMetadataPath(userId: String, sessionId: String): String {
+        return "${SosRouteHistoryManager.FIREBASE_PATH_ROUTE_HISTORY}/$userId/$sessionId/audioRecording"
+    }
+
     private fun publishAudioMetadata(
         context: Context,
         file: File,
@@ -172,12 +176,15 @@ object AudioDeliveryManager {
         }
 
         try {
-            val dbRef = FirebaseDatabase.getInstance().reference
-                .child("sos_locations")
-                .child(userId)
-                .child("audioRecording")
+            val rootRef = FirebaseDatabase.getInstance().reference
+            val updates = mutableMapOf<String, Any>(
+                "sos_locations/$userId/audioRecording" to audioData
+            )
+            if (sessionId.isNotBlank()) {
+                updates[buildSessionAudioMetadataPath(userId, sessionId)] = audioData
+            }
 
-            dbRef.setValue(audioData)
+            rootRef.updateChildren(updates)
                 .addOnSuccessListener {
                     isUploading.set(false)
                     uploadedFiles.add(file.name)

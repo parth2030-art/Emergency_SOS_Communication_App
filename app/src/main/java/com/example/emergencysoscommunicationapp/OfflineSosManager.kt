@@ -166,13 +166,15 @@ Note: Device is currently offline and GPS coordinates are unavailable.
             """.trimIndent()
         }
 
-        val smsManager = SosStateManager.getSmsManager(context)
-        val parts = smsManager.divideMessage(message)
+        val smsManager = SosStateManager.getSmsManager(context) ?: run {
+            Log.e(TAG, "Cannot send offline fallback SMS: SmsManager unavailable")
+            return false
+        }
 
         var sendSuccessCount = 0
         for (contact in uniqueContacts) {
             try {
-                smsManager.sendMultipartTextMessage(contact.phone, null, parts, null, null)
+                SosStateManager.sendSmsSafely(smsManager, contact.phone, message)
                 sendSuccessCount++
             } catch (e: SecurityException) {
                 Log.e(TAG, "SecurityException sending offline fallback SMS: ${e.message}")

@@ -1,15 +1,22 @@
 package com.example.emergencysoscommunicationapp
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -17,6 +24,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
+import com.google.android.material.textfield.TextInputEditText
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -28,6 +36,8 @@ class SettingsActivity : AppCompatActivity() {
         btnBack.setOnClickListener {
             finish()
         }
+
+        setupDeviceRoleAndGuardianLinking()
 
         val switchDarkMode = findViewById<SwitchMaterial>(R.id.switchDarkMode)
         val switchNotifications = findViewById<SwitchMaterial>(R.id.switchNotifications)
@@ -250,6 +260,151 @@ class SettingsActivity : AppCompatActivity() {
             imgMicStatusDot?.imageTintList = android.content.res.ColorStateList.valueOf(
                 ContextCompat.getColor(this, R.color.error_red)
             )
+        }
+    }
+
+    private fun setupDeviceRoleAndGuardianLinking() {
+        val txtMyUserId = findViewById<TextView>(R.id.txtMyUserId)
+        val btnCopyUserId = findViewById<MaterialButton>(R.id.btnCopyUserId)
+        val rgDeviceRole = findViewById<RadioGroup>(R.id.rgDeviceRole)
+        val rbRoleVictim = findViewById<RadioButton>(R.id.rbRoleVictim)
+        val rbRoleGuardian = findViewById<RadioButton>(R.id.rbRoleGuardian)
+        val layoutVictimPairing = findViewById<LinearLayout>(R.id.layoutVictimPairing)
+        val btnGeneratePairingCode = findViewById<MaterialButton>(R.id.btnGeneratePairingCode)
+        val txtPairingCode = findViewById<TextView>(R.id.txtPairingCode)
+        val layoutGuardianLink = findViewById<LinearLayout>(R.id.layoutGuardianLink)
+        val etVictimUserId = findViewById<TextInputEditText>(R.id.etVictimUserId)
+        val etPairingCode = findViewById<TextInputEditText>(R.id.etPairingCode)
+        val btnLinkGuardian = findViewById<MaterialButton>(R.id.btnLinkGuardian)
+        val txtGuardianLinkStatus = findViewById<TextView>(R.id.txtGuardianLinkStatus)
+
+        val myUserId = SosStateManager.getUserId(this)
+        txtMyUserId?.text = "Your User ID: $myUserId"
+
+        btnCopyUserId?.setOnClickListener {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("SOS User ID", myUserId))
+            Toast.makeText(this, "Copied User ID: $myUserId", Toast.LENGTH_SHORT).show()
+        }
+
+        val currentRole = SosStateManager.getDeviceRole(this)
+        val savedVictimId = SosStateManager.getLinkedVictimId(this)
+        etVictimUserId?.setText(savedVictimId)
+
+        if (currentRole == SosStateManager.ROLE_GUARDIAN) {
+            rbRoleGuardian?.isChecked = true
+            layoutVictimPairing?.visibility = View.GONE
+            layoutGuardianLink?.visibility = View.VISIBLE
+            updateGuardianLinkStatusText(txtGuardianLinkStatus, savedVictimId)
+        } else {
+            rbRoleVictim?.isChecked = true
+            layoutVictimPairing?.visibility = View.VISIBLE
+            layoutGuardianLink?.visibility = View.GONE
+        }
+
+        btnGeneratePairingCode?.setOnClickListener {
+            btnGeneratePairingCode.isEnabled = false
+            FcmTokenManager.generatePairingCode(this) { success, message, code ->
+                runOnUiThread {
+                    btnGeneratePairingCode.isEnabled = true
+                    if (success && !code.isNullOrBlank()) {
+                        txtPairingCode?.visibility = View.VISIBLE
+                        txtPairingCode?.text = "Pairing Code: $code (Valid 10 min • One-time use)"
+                        Toast.makeText(this, "Share User ID & code with your Guardian", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
+        rgDeviceRole?.setOnCheckedChangeListener { _, checkedId ->
+            if (checkedId == R.id.rbRoleGuardian) {
+                SosStateManager.setDeviceRole(this, SosStateManager.ROLE_GUARDIAN)
+                layoutVictimPairing?.visibility = View.GONE
+                layoutGuardianLink?.visibility = View.VISIBLE
+                FcmTokenManager.registerDeviceToken(this, userId = myUserId, role = SosStateManager.ROLE_GUARDIAN)
+                val linked = SosStateManager.getLinkedVictimId(this)
+                updateGuardianLinkStatusText(txtGuardianLinkStatus, linked)
+                if (linked.isNotBlank()) {
+                    FcmTokenManager.linkGuardianToken(this, victimUserId = linked, guardianUserId = myUserId)
+                }
+            } else if (checkedId == R.id.rbRoleVictim) {
+                SosStateManager.setDeviceRole(this, SosStateManager.ROLE_VICTIM)
+                layoutVictimPairing?.visibility = View.VISIBLE
+                layoutGuardianLink?.visibility = View.GONE
+                val previousLinked = SosStateManager.getLinkedVictimId(this)
+                if (previousLinked.isNotBlank()) {
+                    FcmTokenManager.unlinkGuardianToken(this, victimUserId = previousLinked, guardianUserId = myUserId) { revoked ->
+                        runOnUiThread {
+                            if (revoked) {
+                                SosStateManager.setLinkedVictimId(this, "")
+                                Toast.makeText(this, "Guardian access revoked", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this, "Switched to Victim mode (cloud unlink pending)", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                } else {
+                    Toast.makeText(this, "Device set to Victim mode", Toast.LENGTH_SHORT).show()
+                }
+                FcmTokenManager.registerDeviceToken(this, userId = myUserId, role = SosStateManager.ROLE_VICTIM)
+            }
+        }
+
+        btnLinkGuardian?.setOnClickListener {
+            val victimIdInput = etVictimUserId?.text?.toString()?.trim().orEmpty()
+            val pairingCodeInput = etPairingCode?.text?.toString()?.trim().orEmpty()
+            if (victimIdInput.isBlank()) {
+                Toast.makeText(this, "Enter the Victim's User ID", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (pairingCodeInput.length < 4) {
+                Toast.makeText(this, "Enter the Victim's 6-character pairing code", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (victimIdInput.equals(myUserId, ignoreCase = true)) {
+                Toast.makeText(this, "Cannot link to your own User ID", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            btnLinkGuardian.isEnabled = false
+            txtGuardianLinkStatus?.text = "Verifying pairing code for $victimIdInput..."
+            txtGuardianLinkStatus?.setTextColor(ContextCompat.getColor(this, R.color.medium_gray))
+
+            SosStateManager.setDeviceRole(this, SosStateManager.ROLE_GUARDIAN)
+            FcmTokenManager.registerDeviceToken(this, userId = myUserId, role = SosStateManager.ROLE_GUARDIAN)
+            FcmTokenManager.linkGuardianWithPairingCode(
+                context = this,
+                victimUserId = victimIdInput,
+                pairingCode = pairingCodeInput,
+                guardianUserId = myUserId
+            ) { success, message ->
+                runOnUiThread {
+                    btnLinkGuardian.isEnabled = true
+                    if (success) {
+                        SosStateManager.setLinkedVictimId(this, victimIdInput)
+                        etPairingCode?.setText("")
+                        updateGuardianLinkStatusText(txtGuardianLinkStatus, SosStateManager.getLinkedVictimId(this))
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    } else {
+                        txtGuardianLinkStatus?.text = message
+                        txtGuardianLinkStatus?.setTextColor(ContextCompat.getColor(this, R.color.error_red))
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateGuardianLinkStatusText(txtStatus: TextView?, victimId: String) {
+        if (txtStatus == null) return
+        if (victimId.isNotBlank()) {
+            txtStatus.text = "Linked to Victim: $victimId"
+            txtStatus.setTextColor(ContextCompat.getColor(this, R.color.success_green))
+        } else {
+            txtStatus.text = "Not linked yet. Enter Victim's User ID and tap Link."
+            txtStatus.setTextColor(ContextCompat.getColor(this, R.color.medium_gray))
         }
     }
 }

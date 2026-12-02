@@ -1,0 +1,67 @@
+{
+  "rules": {
+    "user_owners": {
+      "$userId": {
+        ".read": "auth != null && data.val() === auth.uid",
+        ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && newData.val() === auth.uid"
+      }
+    },
+    "pairing_codes": {
+      "$victimUserId": {
+        ".read": "auth != null && root.child('user_owners').child($victimUserId).val() === auth.uid",
+        ".write": "auth != null && root.child('user_owners').child($victimUserId).val() === auth.uid && (!newData.exists() || (newData.hasChildren(['code', 'expiresAt', 'ownerAuthUid']) && newData.child('ownerAuthUid').val() === auth.uid))"
+      }
+    },
+    "authorized_guardians": {
+      "$victimUserId": {
+        "$guardianAuthUid": {
+          ".read": "auth != null && (auth.uid === $guardianAuthUid || root.child('user_owners').child($victimUserId).val() === auth.uid)",
+          ".write": false
+        }
+      }
+    },
+    "sos_locations": {
+      "$userId": {
+        ".read": "auth != null && (root.child('user_owners').child($userId).val() === auth.uid || root.child('authorized_guardians').child($userId).child(auth.uid).val() === true)",
+        ".write": "auth != null && root.child('user_owners').child($userId).val() === auth.uid",
+        ".validate": "newData.hasChildren(['status'])"
+      }
+    },
+    "sos_route_history": {
+      "$userId": {
+        "$sessionId": {
+          ".read": "auth != null && (root.child('user_owners').child($userId).val() === auth.uid || root.child('authorized_guardians').child($userId).child(auth.uid).val() === true)",
+          ".write": "auth != null && root.child('user_owners').child($userId).val() === auth.uid"
+        }
+      }
+    },
+    "users": {
+      "$userId": {
+        "devices": {
+          "$deviceId": {
+            ".read": "auth != null && root.child('user_owners').child($userId).val() === auth.uid",
+            ".write": "auth != null && root.child('user_owners').child($userId).val() === auth.uid",
+            ".validate": "newData.hasChildren(['token', 'role', 'deviceId', 'userId', 'ownerAuthUid']) && newData.child('ownerAuthUid').val() === auth.uid"
+          }
+        }
+      }
+    },
+    "guardians": {
+      "$victimUserId": {
+        ".read": "auth != null && root.child('user_owners').child($victimUserId).val() === auth.uid",
+        "$guardianKey": {
+          ".read": "auth != null && (root.child('user_owners').child($victimUserId).val() === auth.uid || data.child('ownerAuthUid').val() === auth.uid)",
+          ".write": "auth != null && (root.child('user_owners').child($victimUserId).val() === auth.uid || (root.child('authorized_guardians').child($victimUserId).child(auth.uid).val() === true && (!data.exists() || data.child('ownerAuthUid').val() === auth.uid) && (!newData.exists() || (newData.hasChildren(['guardianUserId', 'deviceId', 'token', 'ownerAuthUid']) && newData.child('ownerAuthUid').val() === auth.uid))))"
+        }
+      }
+    },
+    "sos_notifications_sent": {
+      ".read": false,
+      ".write": false
+    },
+    "pairing_attempts": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

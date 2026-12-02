@@ -92,19 +92,16 @@ class SMSActivity : AppCompatActivity() {
             prefs.edit().putString("custom_msg", message).apply()
 
             val smsManager = SosStateManager.getSmsManager(this)
+            if (smsManager == null) {
+                Toast.makeText(this, "SMS service unavailable on this device", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             val finalSms = "🚨 EMERGENCY SOS (TEST) 🚨\n\n$message\n\nLocation link will be attached on trigger."
-            val parts = smsManager.divideMessage(finalSms)
 
             var sentCount = 0
             for (contact in contacts) {
                 try {
-                    smsManager.sendMultipartTextMessage(
-                        contact.phone,
-                        null,
-                        parts,
-                        null,
-                        null
-                    )
+                    SosStateManager.sendSmsSafely(smsManager, contact.phone, finalSms)
                     sentCount++
                 } catch (e: SecurityException) {
                     Log.e("SOS_NOTIFICATION", "SecurityException sending SMS to ${contact.phone}: ${e.message}")

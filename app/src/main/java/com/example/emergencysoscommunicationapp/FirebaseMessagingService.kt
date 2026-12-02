@@ -1,15 +1,18 @@
 package com.example.emergencysoscommunicationapp
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -18,22 +21,46 @@ class FirebaseMessagingService : FirebaseMessagingService() {
     companion object {
         const val ACTIVE_SOS_NOTIFICATION_ID = 1001
         private const val PREFS_PROCESSED_SESSIONS = "PROCESSED_SOS_SESSIONS"
+
+        internal fun buildDedupeKey(senderUserId: String, sosSessionId: String): String {
+            return "${senderUserId}_${sosSessionId}"
+        }
+
+        internal fun shouldMarkSessionProcessed(sosSessionId: String, notificationPosted: Boolean): Boolean {
+            return sosSessionId.isNotBlank() && notificationPosted
+        }
     }
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        Log.d("SOS_FIREBASE", "New FCM token generated: ${token.take(10)}...")
+        Log.d("SOS_FIREBASE", "New FCM token generated for device")
         val userId = SosStateManager.getUserId(this)
-        FcmTokenManager.registerDeviceToken(this, userId = userId, role = "victim")
+        val role = SosStateManager.getDeviceRole(this)
+        FcmTokenManager.registerDeviceToken(this, userId = userId, role = role)
+
+        if (role == SosStateManager.ROLE_GUARDIAN) {
+            val linkedVictimId = SosStateManager.getLinkedVictimId(this)
+            if (linkedVictimId.isNotBlank()) {
+                FcmTokenManager.linkGuardianToken(
+                    context = this,
+                    victimUserId = linkedVictimId,
+                    guardianUserId = userId
+                )
+            }
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         val sosSessionId = message.data["sosSessionId"] ?: message.data["sessionId"] ?: ""
-        val senderUserId = message.data["senderUserId"] ?: SosStateManager.DEFAULT_USER_ID
+        val senderUserId = message.data["senderUserId"] ?: ""
         val role = message.data["role"] ?: "guardian"
 
-        Log.d("SOS_NOTIFICATION", "senderUserId=$senderUserId")
-        Log.d("SOS_NOTIFICATION", "sosSessionId=$sosSessionId")
+        Log.d("SOS_NOTIFICATION", "FCM received: senderUserId=$senderUserId, sosSessionId=$sosSessionId, role=$role")
+
+        if (senderUserId.isBlank()) {
+            Log.w("SOS_NAVIGATION", "Ignored FCM notification with missing senderUserId")
+            return
+        }
 
         // Exclude victim device: Do not notify the device that activated the SOS
         if (role.equals("victim", ignoreCase = true) || isCurrentDeviceSender(senderUserId)) {
@@ -41,20 +68,20 @@ class FirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
-        // Deduplication check: Ignore if this session notification was already processed
-        if (sosSessionId.isNotBlank() && isSessionAlreadyProcessed(sosSessionId)) {
-            Log.d("SOS_NAVIGATION", "Duplicate FCM notification ignored for session $sosSessionId")
+        // Deduplication check: Ignore if this sender + session notification was already processed
+        val dedupeKey = buildDedupeKey(senderUserId, sosSessionId)
+        if (sosSessionId.isNotBlank() && isSessionAlreadyProcessed(dedupeKey)) {
+            Log.d("SOS_NAVIGATION", "Duplicate FCM notification ignored for $dedupeKey")
             return
-        }
-
-        if (sosSessionId.isNotBlank()) {
-            markSessionProcessed(sosSessionId)
         }
 
         val title = message.notification?.title ?: message.data["title"] ?: "🚨 Emergency SOS Alert"
         val body = message.notification?.body ?: message.data["body"] ?: "Emergency SOS active. Tap to view live location."
 
-        showSOSNotification(title, body, senderUserId, sosSessionId)
+        val posted = showSOSNotification(title, body, senderUserId, sosSessionId)
+        if (shouldMarkSessionProcessed(sosSessionId, posted)) {
+            markSessionProcessed(dedupeKey)
+        }
     }
 
     private fun isCurrentDeviceSender(senderUserId: String): Boolean {
@@ -72,7 +99,7 @@ class FirebaseMessagingService : FirebaseMessagingService() {
         prefs.edit().putLong(sessionId, System.currentTimeMillis()).apply()
     }
 
-    private fun showSOSNotification(title: String, body: String, senderUserId: String, sosSessionId: String) {
+    private fun showSOSNotification(title: String, body: String, senderUserId: String, sosSessionId: String): Boolean {
         val channelId = "sos_alert_channel"
 
         val receiverIntent = Intent(this, ReceiverMapActivity::class.java).apply {
@@ -134,7 +161,23 @@ class FirebaseMessagingService : FirebaseMessagingService() {
             .setContentIntent(pendingIntent)
             .build()
 
-        notificationManager.notify(notificationId, notification)
-        Log.d("SOS_NAVIGATION", "Posted guardian notification (ID: $notificationId) targeting ReceiverMapActivity with data=${receiverIntent.data}")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.e("SOS_NOTIFICATION", "Cannot display SOS notification: POST_NOTIFICATIONS permission not granted")
+            return false
+        }
+
+        return try {
+            notificationManager.notify(notificationId, notification)
+            Log.d("SOS_NAVIGATION", "Posted guardian notification (ID: $notificationId) targeting ReceiverMapActivity with data=${receiverIntent.data}")
+            true
+        } catch (e: SecurityException) {
+            Log.e("SOS_NOTIFICATION", "SecurityException posting SOS notification: ${e.message}", e)
+            false
+        } catch (e: Exception) {
+            Log.e("SOS_NOTIFICATION", "Failed to post SOS notification: ${e.message}", e)
+            false
+        }
     }
 }

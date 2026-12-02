@@ -77,6 +77,15 @@ class SosTrackingService : Service() {
                 Log.d(TAG, "Network connection restored. Syncing pending offline queue and pending audio upload if available.")
                 if (OfflineLocationQueue.hasQueuedLocations(this@SosTrackingService)) {
                     OfflineLocationQueue.syncQueueToFirebase(this@SosTrackingService)
+                } else if (SosRouteHistoryManager.hasPendingStop(this@SosTrackingService)) {
+                    SosRouteHistoryManager.flushPendingStop(this@SosTrackingService)
+                }
+                if (SosStateManager.isSosActive(this@SosTrackingService)) {
+                    FcmTokenManager.notifyGuardiansSosActive(
+                        this@SosTrackingService,
+                        SosStateManager.getUserId(this@SosTrackingService),
+                        SosStateManager.getActiveSessionId(this@SosTrackingService)
+                    )
                 }
                 AudioDeliveryManager.retryPendingUpload(this@SosTrackingService)
             },
@@ -162,6 +171,15 @@ class SosTrackingService : Service() {
         }
 
         val isStartingRecordingOnly = action == ACTION_START_RECORDING && !SosStateManager.isSosActive(this)
+        val hasLocationPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+        if ((!isStartingRecordingOnly && !hasLocationPerm) || (isStartingRecordingOnly && !hasMicPerm)) {
+            Log.e(TAG, "Missing required foreground service permission (location=$hasLocationPerm, mic=$hasMicPerm). Stopping service safely.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (isServiceRunning) {
             Log.d(TAG, "SosTrackingService is already running. Refreshing notification/tracking if needed.")
@@ -182,12 +200,16 @@ class SosTrackingService : Service() {
         updateForegroundServiceType(initialNotification)
 
         if (!isStartingRecordingOnly) {
+            val sessionId = SosStateManager.getActiveSessionId(this)
+            val userId = SosStateManager.getUserId(this)
+            if (SosStateManager.isSosActive(this) && sessionId.isNotBlank()) {
+                SosRouteHistoryManager.startRouteSession(this, userId, sessionId)
+            }
+
             // Query initial battery immediately to catch already-low battery or app restarts
             val currentBattery = BatteryAlertManager.getBatteryLevel(this)
             if (currentBattery != null) {
                 lastKnownBatteryLevel = currentBattery
-                val sessionId = SosStateManager.getActiveSessionId(this)
-                val userId = SosStateManager.getUserId(this)
                 BatteryAlertManager.evaluateAndSendAlert(this, currentBattery, sessionId)
                 BatteryAlertManager.publishBatteryToFirebase(userId, currentBattery)
             }
@@ -203,14 +225,22 @@ class SosTrackingService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 var serviceType = 0
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    if (SosStateManager.isSosActive(this)) {
+                    val hasLocationPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+                    if (SosStateManager.isSosActive(this) && hasLocationPerm) {
                         serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                     }
-                    if (AudioRecordingManager.isRecording) {
+                    if (AudioRecordingManager.isRecording && hasMicPerm) {
                         serviceType = serviceType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     }
                     if (serviceType == 0) {
-                        serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                        if (hasLocationPerm) {
+                            serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                        } else if (hasMicPerm) {
+                            serviceType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        }
                     }
                 }
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, serviceType)
@@ -269,6 +299,9 @@ class SosTrackingService : Service() {
 
         if (!NetworkMonitor.isInternetAvailable(this)) {
             Log.w(TAG, "Device is offline. Enqueueing location and checking offline fallback SMS.")
+            SosRouteHistoryManager.recordOfflinePointMetadata(
+                this, userId, sessionId, latitude, longitude, timestamp
+            )
             OfflineLocationQueue.enqueueLocation(
                 this,
                 OfflineLocationQueue.QueuedLocation(
@@ -304,7 +337,7 @@ class SosTrackingService : Service() {
             FirebaseDatabase.getInstance().reference
                 .child("sos_locations")
                 .child(userId)
-                .setValue(locationData)
+                .updateChildren(locationData)
                 .addOnSuccessListener {
                     Log.d(TAG, "Foreground location published to Firebase: lat=$latitude, lng=$longitude")
                     updateNotificationContent(latitude, longitude, isOffline = false)
@@ -315,6 +348,9 @@ class SosTrackingService : Service() {
                 }
                 .addOnFailureListener { e ->
                     Log.w(TAG, "Failed to publish location to Firebase: ${e.message}. Enqueueing locally.")
+                    SosRouteHistoryManager.recordOfflinePointMetadata(
+                        this@SosTrackingService, userId, sessionId, latitude, longitude, timestamp
+                    )
                     OfflineLocationQueue.enqueueLocation(
                         this@SosTrackingService,
                         OfflineLocationQueue.QueuedLocation(
@@ -330,8 +366,22 @@ class SosTrackingService : Service() {
                     updateNotificationContent(latitude, longitude, isOffline = true)
                     OfflineSosManager.sendOfflineFallbackSms(this@SosTrackingService, sessionId)
                 }
+
+            SosRouteHistoryManager.recordRoutePoint(
+                context = this,
+                userId = userId,
+                sessionId = sessionId,
+                latitude = latitude,
+                longitude = longitude,
+                timestamp = timestamp,
+                enqueueOnFailure = false
+            )
+            FcmTokenManager.notifyGuardiansSosActive(this, userId, sessionId)
         } catch (e: Exception) {
             Log.e(TAG, "Exception publishing to Firebase: ${e.message}")
+            SosRouteHistoryManager.recordOfflinePointMetadata(
+                this, userId, sessionId, latitude, longitude, timestamp
+            )
             OfflineLocationQueue.enqueueLocation(
                 this,
                 OfflineLocationQueue.QueuedLocation(
@@ -506,6 +556,11 @@ class SosTrackingService : Service() {
         isServiceRunning = false
 
         val userId = SosStateManager.getUserId(this)
+        val sessionId = SosStateManager.getActiveSessionId(this)
+        val endLat = if (SosRouteHistoryManager.isValidCoordinate(lastLatitude, lastLongitude)) lastLatitude else null
+        val endLng = if (SosRouteHistoryManager.isValidCoordinate(lastLatitude, lastLongitude)) lastLongitude else null
+        SosRouteHistoryManager.stopRouteSession(this, userId, sessionId, endLat, endLng)
+
         SosStateManager.setSosInactive(this)
 
         // If offline when stopping, queue SOS_STOPPED to prevent old queue from overwriting or reactivating
@@ -518,14 +573,14 @@ class SosTrackingService : Service() {
                     longitude = cached?.longitude ?: 0.0,
                     timestamp = System.currentTimeMillis(),
                     status = "SOS_STOPPED",
-                    sessionId = "",
+                    sessionId = sessionId,
                     senderUserId = userId,
                     batteryLevel = lastKnownBatteryLevel
                 )
             )
             Log.d(TAG, "Enqueued SOS_STOPPED status while offline for user $userId")
         } else {
-            SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId)
+            SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId, this)
         }
 
         // Broadcast to running activities (HomeActivity, LocationActivity) to update UI immediately

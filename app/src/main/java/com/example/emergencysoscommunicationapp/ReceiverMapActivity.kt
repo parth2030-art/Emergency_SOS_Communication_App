@@ -20,6 +20,7 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import android.media.MediaPlayer
 import android.widget.Toast
 import androidx.core.view.isVisible
@@ -36,9 +37,22 @@ class ReceiverMapActivity : AppCompatActivity() {
     private lateinit var database: DatabaseReference
     private var locationListener: ValueEventListener? = null
 
+    private var routeHistoryRef: DatabaseReference? = null
+    private var routeHistoryListener: ValueEventListener? = null
+    private var latestRouteQuery: Query? = null
+    private var latestRouteQueryListener: ValueEventListener? = null
+    private var activeObservedRouteSessionId: String = ""
+
     private var victimMarker: Marker? = null
+    private var startMarker: Marker? = null
+    private var endMarker: Marker? = null
     private var guardianMarker: Marker? = null
+    private var routePolyline: Polyline? = null
+
+    private var currentRoutePoints: List<GeoPoint> = emptyList()
+    private var isRouteSessionStopped = false
     private var isFirstZoomDone = false
+    private var isVictimZoomDone = false
 
     private val fusedLocationClient by lazy {
         LocationServices.getFusedLocationProviderClient(this)
@@ -77,6 +91,10 @@ class ReceiverMapActivity : AppCompatActivity() {
         })
 
         txtStatus.text = "Waiting for live location..."
+
+        findViewById<MaterialButton>(R.id.btnFitRoute)?.setOnClickListener {
+            adjustMapZoomAndBounds(force = true)
+        }
 
         readTrackingArguments(intent)
         setupMap()
@@ -127,8 +145,31 @@ class ReceiverMapActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         Log.d("SOS_NAVIGATION", "onNewIntent: uri=${intent.data}, extras=${intent.extras}")
+        val prevUserId = senderUserId
+        val prevSessionId = sosSessionId
         readTrackingArguments(intent)
+        if (senderUserId != prevUserId || (sosSessionId.isNotBlank() && sosSessionId != prevSessionId)) {
+            resetRouteOverlays()
+        }
         connectFirebaseListener()
+    }
+
+    private fun resetRouteOverlays() {
+        activeObservedRouteSessionId = ""
+        currentRoutePoints = emptyList()
+        isRouteSessionStopped = false
+        isVictimZoomDone = false
+        isFirstZoomDone = false
+        routePolyline?.let { mapView.overlays.remove(it) }
+        routePolyline = null
+        startMarker?.let { mapView.overlays.remove(it) }
+        startMarker = null
+        endMarker?.let { mapView.overlays.remove(it) }
+        endMarker = null
+        victimMarker?.let { mapView.overlays.remove(it) }
+        victimMarker = null
+        findViewById<View>(R.id.layoutRouteSummary)?.isVisible = false
+        mapView.invalidate()
     }
 
     private fun readTrackingArguments(intent: Intent?): Boolean {
@@ -183,6 +224,318 @@ class ReceiverMapActivity : AppCompatActivity() {
 
         Log.d("SOS_FIREBASE", "Listening path = ${database.path}")
         listenForLocation()
+
+        if (sosSessionId.isNotBlank()) {
+            attachRouteHistoryListener(sosSessionId)
+        } else {
+            findAndAttachLatestRouteSession()
+        }
+    }
+
+    private fun findAndAttachLatestRouteSession() {
+        removeLatestRouteQueryListener()
+        val query = FirebaseDatabase.getInstance()
+            .getReference(SosRouteHistoryManager.FIREBASE_PATH_ROUTE_HISTORY)
+            .child(senderUserId)
+            .orderByChild("startedAt")
+            .limitToLast(1)
+
+        latestRouteQuery = query
+        latestRouteQueryListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (isFinishing || isDestroyed) return
+                val latestSessionSnap = snapshot.children.firstOrNull() ?: return
+                val latestSessionId = latestSessionSnap.key?.trim().orEmpty()
+                if (latestSessionId.isNotBlank() && activeObservedRouteSessionId.isBlank()) {
+                    sosSessionId = latestSessionId
+                    attachRouteHistoryListener(latestSessionId)
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.w("SOS_FIREBASE", "Latest route query cancelled: ${error.message}")
+            }
+        }
+        query.addValueEventListener(latestRouteQueryListener!!)
+    }
+
+    private fun attachRouteHistoryListener(sessionId: String) {
+        if (sessionId.isBlank()) return
+        if (activeObservedRouteSessionId == sessionId && routeHistoryListener != null) return
+
+        removeRouteHistoryListener()
+        activeObservedRouteSessionId = sessionId
+
+        val ref = FirebaseDatabase.getInstance()
+            .getReference(SosRouteHistoryManager.FIREBASE_PATH_ROUTE_HISTORY)
+            .child(senderUserId)
+            .child(sessionId)
+
+        routeHistoryRef = ref
+        routeHistoryListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (isFinishing || isDestroyed) return
+                handleRouteHistorySnapshot(snapshot)
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                Log.w("SOS_FIREBASE", "Route history listener cancelled: ${error.message}")
+            }
+        }
+        ref.addValueEventListener(routeHistoryListener!!)
+        Log.d("SOS_FIREBASE", "Listening route history path = ${ref.path}")
+    }
+
+    private fun handleRouteHistorySnapshot(snapshot: DataSnapshot) {
+        if (!snapshot.exists()) return
+
+        val routeStatus = snapshot.child("status").getValue(String::class.java) ?: "ACTIVE"
+        val isStopped = routeStatus.equals("STOPPED", ignoreCase = true) ||
+            routeStatus.equals("SOS_STOPPED", ignoreCase = true)
+        isRouteSessionStopped = isStopped
+
+        val startSnap = snapshot.child("startLocation")
+        val startPoint = parseGeoPoint(startSnap)
+        val startPointTs = parseTimestamp(startSnap)
+
+        val endSnap = snapshot.child("endLocation")
+        val parsedEndPoint = parseGeoPoint(endSnap)
+        val parsedEndTs = parseTimestamp(endSnap)
+
+        val parsedRoutePoints = mutableListOf<Pair<Long, GeoPoint>>()
+        for (pointSnap in snapshot.child("routePoints").children) {
+            val pt = parseGeoPoint(pointSnap) ?: continue
+            val ts = parseTimestamp(pointSnap)
+                ?: pointSnap.key?.toLongOrNull()
+                ?: 0L
+            parsedRoutePoints.add(ts to pt)
+        }
+        parsedRoutePoints.sortBy { it.first }
+
+        val orderedPoints = mutableListOf<GeoPoint>()
+        if (startPoint != null) {
+            orderedPoints.add(startPoint)
+        }
+        for ((_, pt) in parsedRoutePoints) {
+            val last = orderedPoints.lastOrNull()
+            if (last == null || last.latitude != pt.latitude || last.longitude != pt.longitude) {
+                orderedPoints.add(pt)
+            }
+        }
+
+        val resolvedEndPoint = if (isStopped) {
+            parsedEndPoint ?: orderedPoints.lastOrNull()
+        } else {
+            null
+        }
+        if (resolvedEndPoint != null) {
+            val last = orderedPoints.lastOrNull()
+            if (last == null || last.latitude != resolvedEndPoint.latitude || last.longitude != resolvedEndPoint.longitude) {
+                orderedPoints.add(resolvedEndPoint)
+            }
+        }
+
+        currentRoutePoints = orderedPoints
+
+        val startedAt = parseTimestamp(snapshot.child("startedAt"))
+            ?: startPointTs
+            ?: parsedRoutePoints.firstOrNull()?.first
+        val stoppedAt = if (isStopped) {
+            parseTimestamp(snapshot.child("stoppedAt"))
+                ?: parsedEndTs
+                ?: parsedRoutePoints.lastOrNull()?.first
+        } else {
+            null
+        }
+
+        updateRouteSummaryUI(
+            isStopped = isStopped,
+            points = orderedPoints,
+            startedAt = startedAt,
+            stoppedAt = stoppedAt
+        )
+        val sessionAudioSnap = snapshot.child("audioRecording")
+        if (sessionAudioSnap.exists()) {
+            renderAudioRecordingCard(sessionAudioSnap)
+        }
+        renderRouteOverlays(
+            points = orderedPoints,
+            startPoint = startPoint ?: orderedPoints.firstOrNull(),
+            endPoint = resolvedEndPoint,
+            isStopped = isStopped,
+            startedAt = startedAt,
+            stoppedAt = stoppedAt
+        )
+    }
+
+    private fun parseGeoPoint(snapshot: DataSnapshot): GeoPoint? {
+        if (!snapshot.exists()) return null
+        val lat = parseDouble(snapshot.child("latitude").value) ?: return null
+        val lng = parseDouble(snapshot.child("longitude").value) ?: return null
+        if (!SosRouteHistoryManager.isValidCoordinate(lat, lng)) return null
+        return GeoPoint(lat, lng)
+    }
+
+    private fun parseDouble(raw: Any?): Double? {
+        return when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.toDoubleOrNull()
+            else -> null
+        }
+    }
+
+    private fun parseTimestamp(snapshot: DataSnapshot): Long? {
+        val raw = if (snapshot.hasChild("timestamp")) {
+            snapshot.child("timestamp").value
+        } else {
+            snapshot.value
+        }
+        return when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        }?.takeIf { it > 0L }
+    }
+
+    private fun updateRouteSummaryUI(
+        isStopped: Boolean,
+        points: List<GeoPoint>,
+        startedAt: Long?,
+        stoppedAt: Long?
+    ) {
+        val layoutSummary = findViewById<View>(R.id.layoutRouteSummary) ?: return
+        val txtBadge = findViewById<TextView>(R.id.txtRouteStatusBadge)
+        val txtDistance = findViewById<TextView>(R.id.txtRouteDistance)
+        val txtStartedAt = findViewById<TextView>(R.id.txtRouteStartedAt)
+        val txtStoppedAt = findViewById<TextView>(R.id.txtRouteStoppedAt)
+
+        layoutSummary.isVisible = true
+
+        if (isStopped) {
+            txtBadge?.text = "STOPPED"
+            txtBadge?.setTextColor(ContextCompat.getColor(this, R.color.primary_dark))
+            txtBadge?.backgroundTintList = ContextCompat.getColorStateList(this, R.color.error_red_bg)
+        } else {
+            txtBadge?.text = "ACTIVE"
+            txtBadge?.setTextColor(ContextCompat.getColor(this, R.color.success_green))
+            txtBadge?.backgroundTintList = ContextCompat.getColorStateList(this, R.color.success_green_bg)
+        }
+
+        val distanceMeters = MapHelper.calculateRouteDistanceMeters(points)
+        val formattedDistance = MapHelper.formatDistance(distanceMeters)
+        txtDistance?.text = "Approx. Distance: $formattedDistance (${points.size} pts)"
+
+        val timeFormat = SimpleDateFormat("hh:mm:ss a", Locale.getDefault())
+        txtStartedAt?.text = if (startedAt != null) {
+            "Started: ${timeFormat.format(Date(startedAt))}"
+        } else {
+            "Started: --"
+        }
+
+        txtStoppedAt?.text = when {
+            isStopped && stoppedAt != null -> "Stopped: ${timeFormat.format(Date(stoppedAt))}"
+            isStopped -> "Stopped: --"
+            else -> "Stopped: Ongoing"
+        }
+    }
+
+    private fun renderRouteOverlays(
+        points: List<GeoPoint>,
+        startPoint: GeoPoint?,
+        endPoint: GeoPoint?,
+        isStopped: Boolean,
+        startedAt: Long?,
+        stoppedAt: Long?
+    ) {
+        try {
+            if (points.size >= 2) {
+                if (routePolyline == null) {
+                    routePolyline = MapHelper.createRoutePolyline(
+                        mapView = mapView,
+                        points = points,
+                        colorInt = ContextCompat.getColor(this, R.color.primary)
+                    )
+                    mapView.overlays.add(0, routePolyline)
+                } else {
+                    routePolyline?.setPoints(points)
+                }
+            } else if (routePolyline != null) {
+                mapView.overlays.remove(routePolyline)
+                routePolyline = null
+            }
+
+            val timeFormat = SimpleDateFormat("hh:mm:ss a", Locale.getDefault())
+
+            if (startPoint != null) {
+                val startSnippet = startedAt?.let { "Started at ${timeFormat.format(Date(it))}" }
+                if (startMarker == null) {
+                    startMarker = createMarker(
+                        point = startPoint,
+                        colorHex = "#2E7D32",
+                        title = "SOS Start Location",
+                        snippet = startSnippet
+                    )
+                    mapView.overlays.add(startMarker)
+                } else {
+                    startMarker?.position = startPoint
+                    startMarker?.snippet = startSnippet
+                }
+            }
+
+            if (isStopped && endPoint != null) {
+                // Replace live red marker with dark red end marker so final stop location is clearly visible
+                victimMarker?.let {
+                    mapView.overlays.remove(it)
+                    victimMarker = null
+                }
+                val stopSnippet = stoppedAt?.let { "Stopped at ${timeFormat.format(Date(it))}" }
+                if (endMarker == null) {
+                    endMarker = createMarker(
+                        point = endPoint,
+                        colorHex = "#8E0000",
+                        title = "SOS Final Location",
+                        snippet = stopSnippet
+                    )
+                    mapView.overlays.add(endMarker)
+                } else {
+                    endMarker?.position = endPoint
+                    endMarker?.snippet = stopSnippet
+                }
+            } else {
+                endMarker?.let {
+                    mapView.overlays.remove(it)
+                    endMarker = null
+                }
+            }
+
+            mapView.invalidate()
+            adjustMapZoomAndBounds(force = false)
+        } catch (e: Exception) {
+            Log.e("SOS_MARKER", "Failed rendering route overlays: ${e.message}", e)
+        }
+    }
+
+    private fun createMarker(
+        point: GeoPoint,
+        colorHex: String,
+        title: String,
+        snippet: String? = null
+    ): Marker {
+        var iconDrawable = getColoredMarkerDrawable(colorHex)
+        if (iconDrawable == null || iconDrawable.intrinsicWidth <= 0 || iconDrawable.intrinsicHeight <= 0) {
+            iconDrawable = ContextCompat.getDrawable(this, org.osmdroid.library.R.drawable.marker_default)
+        }
+        return Marker(mapView).apply {
+            position = point
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            this.title = title
+            if (!snippet.isNullOrBlank()) {
+                this.snippet = snippet
+            }
+            if (iconDrawable != null) {
+                icon = iconDrawable
+            }
+        }
     }
 
     private fun listenForLocation() {
@@ -222,6 +575,11 @@ class ReceiverMapActivity : AppCompatActivity() {
                     }
 
                     val status = snapshot.child("status").getValue(String::class.java) ?: "UNKNOWN"
+                    val snapshotSessionId = snapshot.child("sessionId").getValue(String::class.java)?.trim().orEmpty()
+                    if (snapshotSessionId.isNotBlank() && snapshotSessionId != activeObservedRouteSessionId) {
+                        sosSessionId = snapshotSessionId
+                        attachRouteHistoryListener(snapshotSessionId)
+                    }
 
                     Log.d("SOS_FIREBASE", "Parsed location: latitude=$latitude, longitude=$longitude, status=$status, timestamp=$timestamp")
 
@@ -241,9 +599,13 @@ class ReceiverMapActivity : AppCompatActivity() {
                     if (status.equals("SOS_STOPPED", ignoreCase = true)) {
                         txtStatus.text = "🔴 Tracking Stopped | 🔵 Your Location\nLast Active: $lastUpdated"
                         txtStatus.setTextColor(ContextCompat.getColor(this@ReceiverMapActivity, R.color.error_red))
+                        if (endMarker == null && !isRouteSessionStopped && SosRouteHistoryManager.isValidCoordinate(latitude, longitude)) {
+                            updateVictimMarker(latitude = latitude, longitude = longitude, status = status)
+                        }
                     } else {
                         txtStatus.text = "🔴 Victim Tracking Active | 🔵 Your Location\nUpdated: $lastUpdated"
                         txtStatus.setTextColor(ContextCompat.getColor(this@ReceiverMapActivity, R.color.success_green))
+                        updateVictimMarker(latitude = latitude, longitude = longitude, status = status)
                     }
 
                     // Display victim phone battery level if reported
@@ -278,39 +640,17 @@ class ReceiverMapActivity : AppCompatActivity() {
                         txtBatteryStatus.visibility = View.GONE
                     }
 
-                    // Parse Emergency Audio Recording if delivered to Firebase
+                    // Parse Emergency Audio Recording if delivered to Firebase (preferring session-scoped metadata)
                     val audioSnap = snapshot.child("audioRecording")
                     val layoutAudio = findViewById<View>(R.id.layoutAudioRecording)
-                    val btnPlayAudio = findViewById<MaterialButton>(R.id.btnPlayAudio)
-                    val txtAudioTitle = findViewById<TextView>(R.id.txtAudioTitle)
-                    val txtAudioDetails = findViewById<TextView>(R.id.txtAudioDetails)
-
                     if (audioSnap.exists()) {
-                        val downloadUrl = audioSnap.child("downloadUrl").getValue(String::class.java)
-                        val audioStatus = audioSnap.child("status").getValue(String::class.java) ?: "SENT"
-                        val durationMs = audioSnap.child("durationMs").getValue(Long::class.java) ?: 0L
-                        val audioTimeRaw = audioSnap.child("timestamp").getValue(Long::class.java) ?: 0L
-
-                        val durationFormatted = if (durationMs > 0) {
-                            AudioRecordingManager.formatDuration(durationMs)
-                        } else "00:20"
-
-                        layoutAudio?.isVisible = true
-                        txtAudioTitle?.text = "🎙️ Emergency Audio Clip ($durationFormatted)"
-                        val formattedTime = if (audioTimeRaw > 0) {
-                            val sdf = SimpleDateFormat("hh:mm a", Locale.getDefault())
-                            "Received ${sdf.format(Date(audioTimeRaw))}"
-                        } else "Delivered to Guardian"
-                        txtAudioDetails?.text = "$formattedTime • Status: $audioStatus"
-
-                        btnPlayAudio?.setOnClickListener {
-                            toggleAudioPlayback(downloadUrl, btnPlayAudio)
+                        val audioSessionId = audioSnap.child("sessionId").getValue(String::class.java).orEmpty()
+                        if (sosSessionId.isBlank() || audioSessionId.isBlank() || audioSessionId == sosSessionId) {
+                            renderAudioRecordingCard(audioSnap)
                         }
-                    } else {
+                    } else if (routeHistoryRef == null) {
                         layoutAudio?.isVisible = false
                     }
-
-                    updateVictimMarker(latitude = latitude, longitude = longitude, status = status)
 
                 } catch (exception: Exception) {
                     Log.e("SOS_CRASH", "ReceiverMapActivity Firebase parsing failed", exception)
@@ -325,6 +665,34 @@ class ReceiverMapActivity : AppCompatActivity() {
         }
 
         database.addValueEventListener(locationListener!!)
+    }
+
+    private fun renderAudioRecordingCard(audioSnap: DataSnapshot) {
+        val layoutAudio = findViewById<View>(R.id.layoutAudioRecording)
+        val btnPlayAudio = findViewById<MaterialButton>(R.id.btnPlayAudio)
+        val txtAudioTitle = findViewById<TextView>(R.id.txtAudioTitle)
+        val txtAudioDetails = findViewById<TextView>(R.id.txtAudioDetails)
+
+        val downloadUrl = audioSnap.child("downloadUrl").getValue(String::class.java)
+        val audioStatus = audioSnap.child("status").getValue(String::class.java) ?: "SENT"
+        val durationMs = audioSnap.child("durationMs").getValue(Long::class.java) ?: 0L
+        val audioTimeRaw = audioSnap.child("timestamp").getValue(Long::class.java) ?: 0L
+
+        val durationFormatted = if (durationMs > 0) {
+            AudioRecordingManager.formatDuration(durationMs)
+        } else "00:20"
+
+        layoutAudio?.isVisible = true
+        txtAudioTitle?.text = "🎙️ Emergency Audio Clip ($durationFormatted)"
+        val formattedTime = if (audioTimeRaw > 0) {
+            val sdf = SimpleDateFormat("hh:mm a", Locale.getDefault())
+            "Received ${sdf.format(Date(audioTimeRaw))}"
+        } else "Delivered to Guardian"
+        txtAudioDetails?.text = "$formattedTime • Status: $audioStatus"
+
+        btnPlayAudio?.setOnClickListener {
+            toggleAudioPlayback(downloadUrl, btnPlayAudio)
+        }
     }
 
     private fun toggleAudioPlayback(downloadUrl: String?, btnPlay: MaterialButton) {
@@ -489,40 +857,67 @@ class ReceiverMapActivity : AppCompatActivity() {
         }
     }
 
-    private fun adjustMapZoomAndBounds() {
-        if (isFirstZoomDone) return
+    private fun adjustMapZoomAndBounds(force: Boolean = false) {
+        if (!force && isVictimZoomDone) return
 
         val victimPos = victimMarker?.position
+        val startPos = startMarker?.position
+        val endPos = endMarker?.position
         val guardianPos = guardianMarker?.position
 
+        val targetPoints = ArrayList<GeoPoint>()
+        if (currentRoutePoints.isNotEmpty()) {
+            targetPoints.addAll(currentRoutePoints)
+        }
+        startPos?.let { targetPoints.add(it) }
+        victimPos?.let { targetPoints.add(it) }
+        endPos?.let { targetPoints.add(it) }
+
+        val hasVictimOrRouteData = targetPoints.isNotEmpty()
+        guardianPos?.let { targetPoints.add(it) }
+
         try {
-            if (victimPos != null && guardianPos != null) {
+            if (targetPoints.size >= 2) {
+                if (hasVictimOrRouteData) isVictimZoomDone = true
                 isFirstZoomDone = true
-                val points = arrayListOf(victimPos, guardianPos)
-                val boundingBox = BoundingBox.fromGeoPoints(points)
+                val boundingBox = BoundingBox.fromGeoPoints(targetPoints)
                 mapView.zoomToBoundingBox(boundingBox, true, 120)
-            } else if (victimPos != null) {
+            } else if (targetPoints.size == 1) {
+                val singlePoint = targetPoints.first()
+                if (hasVictimOrRouteData) {
+                    isVictimZoomDone = true
+                } else if (isFirstZoomDone && !force) {
+                    return
+                }
                 isFirstZoomDone = true
                 mapView.controller.setZoom(17.0)
-                mapView.controller.setCenter(victimPos)
-            } else if (guardianPos != null) {
-                isFirstZoomDone = true
-                mapView.controller.setZoom(17.0)
-                mapView.controller.setCenter(guardianPos)
+                mapView.controller.setCenter(singlePoint)
             }
         } catch (e: Exception) {
             Log.e("SOS_MARKER", "Error calculating BoundingBox or zooming: ${e.message}", e)
         }
     }
 
-    private fun removeLocationListener() {
-        val listener = locationListener ?: return
+    private fun removeRouteHistoryListener() {
+        val listener = routeHistoryListener ?: return
+        routeHistoryRef?.removeEventListener(listener)
+        routeHistoryListener = null
+    }
 
-        if (::database.isInitialized) {
+    private fun removeLatestRouteQueryListener() {
+        val listener = latestRouteQueryListener ?: return
+        latestRouteQuery?.removeEventListener(listener)
+        latestRouteQueryListener = null
+    }
+
+    private fun removeLocationListener() {
+        val listener = locationListener
+        if (listener != null && ::database.isInitialized) {
             Log.d("SOS_FIREBASE", "Removing listener from ${database.path}")
             database.removeEventListener(listener)
         }
-
         locationListener = null
+        removeRouteHistoryListener()
+        removeLatestRouteQueryListener()
     }
 }

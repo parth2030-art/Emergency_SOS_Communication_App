@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.firebase.database.FirebaseDatabase
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight local queue for unsynced location updates during network or Firebase downtime.
@@ -16,7 +17,8 @@ object OfflineLocationQueue {
     private const val TAG = "OfflineLocationQueue"
     private const val PREF_NAME = "OFFLINE_LOCATION_QUEUE_PREFS"
     private const val KEY_QUEUED_LOCATIONS = "queued_locations"
-    private const val MAX_QUEUE_SIZE = 50
+    private const val MAX_QUEUE_SIZE = 500
+    private val isSyncing = AtomicBoolean(false)
 
     data class QueuedLocation(
         val latitude: Double,
@@ -85,78 +87,122 @@ object OfflineLocationQueue {
     }
 
     /**
-     * Attempts to flush the latest pending queued location to Firebase.
+     * Flushes all queued route points to `sos_route_history/{userId}/{sessionId}/`
+     * and updates `sos_locations/{userId}` with the latest state.
      * Enforces safety invariants:
-     * 1. Never reactivates a stopped SOS session just because the device reconnects.
-     * 2. Clears the queue only after Firebase confirms successful write via addOnSuccessListener.
+     * 1. Ensures Firebase Anonymous Auth and `/user_owners/{userId}` registration complete before writing.
+     * 2. Never reactivates a stopped SOS session just because the device reconnects.
+     * 3. Clears the queue only after both route history and live location Firebase writes succeed.
      */
-    @Synchronized
     fun syncQueueToFirebase(
         context: Context,
         onComplete: ((Boolean) -> Unit)? = null
     ) {
-        val queuedList = getQueuedLocations(context)
-        if (queuedList.isEmpty()) {
-            onComplete?.invoke(true)
-            return
-        }
-
-        if (!NetworkMonitor.isInternetAvailable(context)) {
+        val appContext = context.applicationContext
+        if (!NetworkMonitor.isInternetAvailable(appContext)) {
             Log.d(TAG, "Cannot sync offline queue: Internet unavailable")
             onComplete?.invoke(false)
             return
         }
 
-        // Identify the most recent location record by timestamp
-        val latest = queuedList.maxByOrNull { it.timestamp } ?: run {
+        if (!isSyncing.compareAndSet(false, true)) {
+            Log.d(TAG, "Offline queue sync already in progress")
+            return
+        }
+
+        val queuedList = getQueuedLocations(appContext)
+        val hasPendingStop = SosRouteHistoryManager.hasPendingStop(appContext)
+        if (queuedList.isEmpty() && !hasPendingStop) {
+            isSyncing.set(false)
             onComplete?.invoke(true)
             return
         }
 
-        val isSosCurrentlyActive = SosStateManager.isSosActive(context)
-        val activeUserId = SosStateManager.getUserId(context)
-        val targetUserId = if (latest.senderUserId.isNotEmpty()) latest.senderUserId else activeUserId
+        SosStateManager.ensureFirebaseAuth(appContext) { authUid ->
+            if (authUid.isNullOrBlank() || !SosStateManager.isUserOwnershipRegistered(appContext, authUid)) {
+                Log.w(TAG, "Deferring offline queue sync: Firebase auth or user_owners registration not ready.")
+                isSyncing.set(false)
+                onComplete?.invoke(false)
+                return@ensureFirebaseAuth
+            }
 
-        // Safety invariant: If SOS has already been stopped, do NOT post SOS_ACTIVE to Firebase
-        val resolvedStatus = if (isSosCurrentlyActive) {
-            latest.status
-        } else {
-            "SOS_STOPPED"
-        }
-
-        val locationData = mutableMapOf<String, Any>(
-            "latitude" to latest.latitude,
-            "longitude" to latest.longitude,
-            "time" to latest.timestamp,
-            "timestamp" to latest.timestamp,
-            "status" to resolvedStatus,
-            "sessionId" to if (isSosCurrentlyActive) latest.sessionId else "",
-            "senderUserId" to targetUserId
-        )
-        if (latest.batteryLevel != null) {
-            locationData["batteryLevel"] = latest.batteryLevel
-            locationData["batteryTimestamp"] = latest.timestamp
-        }
-
-        Log.d(TAG, "Attempting to sync latest queued location to Firebase for $targetUserId (status=$resolvedStatus)")
-
-        try {
-            FirebaseDatabase.getInstance().reference
-                .child("sos_locations")
-                .child(targetUserId)
-                .setValue(locationData)
-                .addOnSuccessListener {
-                    Log.d(TAG, "Successfully synced queued location to Firebase. Clearing queue.")
-                    clearQueue(context)
-                    onComplete?.invoke(true)
+            if (queuedList.isEmpty()) {
+                SosRouteHistoryManager.flushPendingStop(appContext) { stopSuccess ->
+                    isSyncing.set(false)
+                    onComplete?.invoke(stopSuccess)
                 }
-                .addOnFailureListener { e ->
-                    Log.w(TAG, "Failed to sync queued location to Firebase: ${e.message}. Keeping queue for retry.")
+                return@ensureFirebaseAuth
+            }
+
+            // Identify the most recent location record by timestamp
+            val latest = queuedList.maxByOrNull { it.timestamp } ?: run {
+                isSyncing.set(false)
+                onComplete?.invoke(true)
+                return@ensureFirebaseAuth
+            }
+
+            val isSosCurrentlyActive = SosStateManager.isSosActive(appContext)
+            val activeUserId = SosStateManager.getUserId(appContext)
+            val targetUserId = if (latest.senderUserId.isNotEmpty()) latest.senderUserId else activeUserId
+
+            // Safety invariant: If SOS has already been stopped, do NOT post SOS_ACTIVE to Firebase
+            val resolvedStatus = if (isSosCurrentlyActive) {
+                latest.status
+            } else {
+                "SOS_STOPPED"
+            }
+
+            val resolvedSessionId = latest.sessionId.ifBlank {
+                SosStateManager.getActiveSessionId(appContext)
+            }
+
+            val locationData = mutableMapOf<String, Any>(
+                "latitude" to latest.latitude,
+                "longitude" to latest.longitude,
+                "time" to latest.timestamp,
+                "timestamp" to latest.timestamp,
+                "status" to resolvedStatus,
+                "senderUserId" to targetUserId
+            )
+            if (resolvedSessionId.isNotBlank()) {
+                locationData["sessionId"] = resolvedSessionId
+            }
+            if (latest.batteryLevel != null) {
+                locationData["batteryLevel"] = latest.batteryLevel
+                locationData["batteryTimestamp"] = latest.timestamp
+            }
+
+            Log.d(TAG, "Attempting to sync ${queuedList.size} queued record(s) to Firebase for $targetUserId (status=$resolvedStatus)")
+
+            SosRouteHistoryManager.syncRouteHistoryFromQueue(appContext, queuedList) { routeSynced ->
+                try {
+                    FirebaseDatabase.getInstance().reference
+                        .child("sos_locations")
+                        .child(targetUserId)
+                        .updateChildren(locationData)
+                        .addOnSuccessListener {
+                            if (routeSynced) {
+                                Log.d(TAG, "Successfully synced live location and route history to Firebase. Clearing queue.")
+                                clearQueue(appContext)
+                                isSyncing.set(false)
+                                onComplete?.invoke(true)
+                            } else {
+                                Log.w(TAG, "Live location synced, but route history sync had failures. Keeping queue for retry.")
+                                isSyncing.set(false)
+                                onComplete?.invoke(false)
+                            }
+                        }
+                        .addOnFailureListener { e ->
+                            Log.w(TAG, "Failed to sync queued location to Firebase: ${e.message}. Keeping queue for retry.")
+                            isSyncing.set(false)
+                            onComplete?.invoke(false)
+                        }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Exception syncing queue to Firebase: ${e.message}")
+                    isSyncing.set(false)
                     onComplete?.invoke(false)
                 }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception syncing queue to Firebase: ${e.message}")
-            onComplete?.invoke(false)
+            }
         }
     }
 }

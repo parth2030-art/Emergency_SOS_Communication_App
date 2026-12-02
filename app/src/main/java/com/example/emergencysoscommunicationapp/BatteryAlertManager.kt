@@ -177,13 +177,15 @@ Please send help immediately. My phone may power off soon.
             """.trimIndent()
         }
 
-        val smsManager = SosStateManager.getSmsManager(context)
-        val parts = smsManager.divideMessage(message)
+        val smsManager = SosStateManager.getSmsManager(context) ?: run {
+            Log.e(TAG, "Cannot send low-battery SMS: SmsManager unavailable")
+            return false
+        }
 
         var sendSuccessCount = 0
         for (contact in uniqueContacts) {
             try {
-                smsManager.sendMultipartTextMessage(contact.phone, null, parts, null, null)
+                SosStateManager.sendSmsSafely(smsManager, contact.phone, message)
                 sendSuccessCount++
             } catch (e: SecurityException) {
                 Log.e(TAG, "SecurityException sending low-battery SMS: ${e.message}")

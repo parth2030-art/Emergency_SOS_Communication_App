@@ -79,17 +79,19 @@ object AudioRecordingManager {
                 ?: Result.failure(IllegalStateException("Already recording"))
         }
 
+        val appContext = context.applicationContext
+
         // Verify RECORD_AUDIO permission
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Log.e(TAG, "Cannot start recording: RECORD_AUDIO permission not granted")
-            AudioDeliveryManager.setMicrophoneDeniedState(context)
+            AudioDeliveryManager.setMicrophoneDeniedState(appContext)
             return Result.failure(SecurityException("Microphone permission required for audio recording"))
         }
 
-        val dir = getRecordingsDir(context)
+        val dir = getRecordingsDir(appContext)
         if (dir.usableSpace < MIN_STORAGE_REQUIRED_BYTES) {
             Log.e(TAG, "Insufficient internal storage space to start recording (${dir.usableSpace} bytes available)")
-            AudioDeliveryManager.setRecordingFailedState(context, "Insufficient storage")
+            AudioDeliveryManager.setRecordingFailedState(appContext, "Insufficient storage")
             return Result.failure(Exception("Insufficient internal storage to record audio"))
         }
 
@@ -99,7 +101,7 @@ object AudioRecordingManager {
 
         return try {
             val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
+                MediaRecorder(appContext)
             } else {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
@@ -115,7 +117,7 @@ object AudioRecordingManager {
                 setOnInfoListener { _, what, _ ->
                     if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
                         Log.d(TAG, "MediaRecorder reached 20-second max duration limit. Finalizing...")
-                        stopRecording(context)
+                        stopRecording(appContext)
                     }
                 }
                 setOutputFile(outputFile.absolutePath)
@@ -133,14 +135,14 @@ object AudioRecordingManager {
             autoStopRunnable = Runnable {
                 if (isRecording) {
                     Log.d(TAG, "Fallback timeout handler reached 20 seconds. Finalizing recording...")
-                    stopRecording(context)
+                    stopRecording(appContext)
                 }
             }
             autoStopHandler.postDelayed(autoStopRunnable!!, MAX_RECORDING_DURATION_MS)
 
-            AudioDeliveryManager.setRecordingState(context)
+            AudioDeliveryManager.setRecordingState(appContext)
             Log.d(TAG, "Emergency audio recording started successfully: ${outputFile.name} (20s limit)")
-            broadcastStateChange(context)
+            broadcastStateChange(appContext)
             Result.success(outputFile)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start MediaRecorder: ${e.message}", e)
@@ -148,7 +150,7 @@ object AudioRecordingManager {
             outputFile.delete()
             isRecording = false
             currentRecordingFile = null
-            AudioDeliveryManager.setRecordingFailedState(context, e.message ?: "Recorder error")
+            AudioDeliveryManager.setRecordingFailedState(appContext, e.message ?: "Recorder error")
             Result.failure(e)
         }
     }

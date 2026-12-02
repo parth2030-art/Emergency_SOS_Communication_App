@@ -160,9 +160,16 @@ class HomeActivity : AppCompatActivity() {
             }
         }
 
-        // Register multi-device FCM Token in Firebase Realtime Database
+        // Register multi-device FCM Token in Firebase Realtime Database with this device's actual role
         val userId = SosStateManager.getUserId(this)
-        FcmTokenManager.registerDeviceToken(this, userId = userId, role = "victim")
+        val role = SosStateManager.getDeviceRole(this)
+        FcmTokenManager.registerDeviceToken(this, userId = userId, role = role)
+        if (role == SosStateManager.ROLE_GUARDIAN) {
+            val linkedVictimId = SosStateManager.getLinkedVictimId(this)
+            if (linkedVictimId.isNotBlank()) {
+                FcmTokenManager.linkGuardianToken(this, victimUserId = linkedVictimId, guardianUserId = userId)
+            }
+        }
 
         val btnSOS = findViewById<Button>(R.id.btnSOS)
         val btnContacts = findViewById<MaterialCardView>(R.id.btnContacts)
@@ -322,6 +329,8 @@ class HomeActivity : AppCompatActivity() {
             if (OfflineLocationQueue.hasQueuedLocations(this)) {
                 Log.d("HomeActivity", "Pending offline locations detected on resume. Syncing to Firebase.")
                 OfflineLocationQueue.syncQueueToFirebase(this)
+            } else if (SosRouteHistoryManager.hasPendingStop(this)) {
+                SosRouteHistoryManager.flushPendingStop(this)
             }
             // Also retry pending audio recording upload if available
             AudioDeliveryManager.retryPendingUpload(this)
@@ -392,14 +401,25 @@ class HomeActivity : AppCompatActivity() {
             Log.d("HomeActivity", "Audio recording already active.")
             return
         }
-        val result = AudioRecordingManager.startRecording(this, sessionId)
-        result.onSuccess { file ->
-            Log.d("HomeActivity", "Automatic 20s emergency recording started: ${file.name}")
-            showStopRecordingButton()
+        try {
+            val result = AudioRecordingManager.startRecording(applicationContext, sessionId)
+            result.onSuccess { file ->
+                Log.d("HomeActivity", "Automatic 20s emergency recording started: ${file.name}")
+                showStopRecordingButton()
+                updateAudioDeliveryUI()
+            }.onFailure { e ->
+                Log.w("HomeActivity", "Failed to start 20s emergency recording: ${e.message}")
+                updateAudioDeliveryUI()
+                Toast.makeText(
+                    this,
+                    "Emergency audio unavailable: ${e.message ?: "Recorder error"}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } catch (e: Exception) {
+            Log.e("HomeActivity", "Unexpected error starting emergency audio: ${e.message}", e)
             updateAudioDeliveryUI()
-        }.onFailure { e ->
-            Log.w("HomeActivity", "Failed to start 20s emergency recording: ${e.message}")
-            updateAudioDeliveryUI()
+            Toast.makeText(this, "Emergency audio failed to start", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -496,42 +516,71 @@ class HomeActivity : AppCompatActivity() {
         }
 
         isSosStarting = true
-        val btnSOS = findViewById<Button>(R.id.btnSOS)
-        val btnStopSOS = findViewById<Button>(R.id.btnStopSOS)
+        try {
+            val btnSOS = findViewById<Button>(R.id.btnSOS)
+            val btnStopSOS = findViewById<Button>(R.id.btnStopSOS)
 
-        btnSOS?.isEnabled = false
-        btnStopSOS?.isVisible = true
+            btnSOS?.isEnabled = false
+            btnStopSOS?.isVisible = true
 
-        currentSessionId = "sos_${System.currentTimeMillis()}"
-        val userId = SosStateManager.getUserId(this)
+            currentSessionId = "sos_${System.currentTimeMillis()}"
+            val userId = SosStateManager.getUserId(this)
 
-        SosStateManager.setSosActive(this, currentSessionId, userId)
+            SosStateManager.setSosActive(this, currentSessionId, userId)
+            isSosActive = true
 
-        isSosActive = true
-        isSosStarting = false
+            try {
+                SosRouteHistoryManager.startRouteSession(this, userId, currentSessionId)
+            } catch (e: Exception) {
+                Log.e("SOS_DEBUG", "Route history start failed (continuing SOS): ${e.message}", e)
+            }
 
-        Log.d("SOS_DEBUG", "SOS session created: $currentSessionId for user $userId. Starting dispatch.")
+            Log.d("SOS_DEBUG", "SOS session created: $currentSessionId for user $userId. Starting dispatch.")
 
-        // 1. Send SMS to unique emergency contacts immediately
-        sendEmergencySmsOnce()
+            // 1. Send SMS to unique emergency contacts immediately
+            try {
+                sendEmergencySmsOnce()
+            } catch (e: Exception) {
+                Log.e("SOS_DEBUG", "Emergency SMS dispatch failed (continuing SOS): ${e.message}", e)
+                Toast.makeText(this, "SMS alert failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
 
-        // 2. Start local alarm sound ONCE on victim device
-        startSosAlarmOnce()
+            // 1b. Trigger Worker-based FCM push notification to linked guardians
+            FcmTokenManager.notifyGuardiansSosActive(applicationContext, userId, currentSessionId)
 
-        // 3. Start continuous location updates (uploads to Firebase, triggering Cloud Function for FCM notifications)
-        startLiveLocationTracking()
+            // 2. Start local alarm sound ONCE on victim device
+            startSosAlarmOnce()
 
-        // 4. Automatically begin a single 20-second emergency audio recording without delaying SMS or location
-        val hasMicPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (hasMicPermission) {
-            startSosAudioRecording(currentSessionId)
-        } else {
-            Log.w("HomeActivity", "RECORD_AUDIO not granted. Prompting user foreground interaction while SOS dispatches...")
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                PERMISSION_REQUEST_SOS_RECORD_AUDIO
-            )
+            // 3. Start continuous location updates (uploads to Firebase, triggering Cloud Function for FCM notifications)
+            try {
+                startLiveLocationTracking()
+            } catch (e: Exception) {
+                Log.e("SOS_DEBUG", "Live location tracking start failed: ${e.message}", e)
+                Toast.makeText(this, "Background location tracking unavailable", Toast.LENGTH_SHORT).show()
+            }
+
+            // 4. Automatically begin a single 20-second emergency audio recording without delaying SMS or location
+            try {
+                val hasMicPermission = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMicPermission) {
+                    startSosAudioRecording(currentSessionId)
+                } else {
+                    Log.w("HomeActivity", "RECORD_AUDIO not granted. Prompting user foreground interaction while SOS dispatches...")
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        PERMISSION_REQUEST_SOS_RECORD_AUDIO
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e("SOS_DEBUG", "Audio recording setup failed (continuing SOS): ${e.message}", e)
+                Toast.makeText(this, "Audio recording unavailable", Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            isSosStarting = false
         }
     }
 
@@ -555,10 +604,14 @@ class HomeActivity : AppCompatActivity() {
             return
         }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Location Permission Required", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val hasFineLocation = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarseLocation = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
 
         val uniqueContacts = contacts.distinctBy { normalizePhone(it.phone) }
         val userId = SosStateManager.getUserId(this)
@@ -608,30 +661,51 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
             }
 
             val smsManager = SosStateManager.getSmsManager(this)
-            val parts = smsManager.divideMessage(message)
-            for (contact in uniqueContacts) {
-                try {
-                    smsManager.sendMultipartTextMessage(contact.phone, null, parts, null, null)
-                    Log.d("SOS_NOTIFICATION", "SMS sent successfully to unique contact: ${contact.phone}")
-                } catch (e: SecurityException) {
-                    Log.e("SOS_NOTIFICATION", "SecurityException sending SMS to ${contact.phone}: ${e.message}")
-                    Toast.makeText(this, "SMS Permission Denied", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Log.e("SOS_NOTIFICATION", "Failed to send SMS to ${contact.phone}: ${e.message}")
+            if (smsManager == null) {
+                Log.e("SOS_NOTIFICATION", "SmsManager unavailable on this device")
+                Toast.makeText(this, "SMS service unavailable on this device", Toast.LENGTH_SHORT).show()
+            } else {
+                var sentCount = 0
+                for (contact in uniqueContacts) {
+                    try {
+                        SosStateManager.sendSmsSafely(smsManager, contact.phone, message)
+                        sentCount++
+                        Log.d("SOS_NOTIFICATION", "SMS sent successfully to unique contact: ${contact.phone}")
+                    } catch (e: SecurityException) {
+                        Log.e("SOS_NOTIFICATION", "SecurityException sending SMS to ${contact.phone}: ${e.message}")
+                        Toast.makeText(this, "SMS Permission Denied", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Log.e("SOS_NOTIFICATION", "Failed to send SMS to ${contact.phone}: ${e.message}")
+                    }
+                }
+
+                if (sentCount > 0) {
+                    Toast.makeText(this, "SOS Sent To $sentCount Contact(s)", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Unable to send SOS SMS", Toast.LENGTH_SHORT).show()
                 }
             }
-
-            Toast.makeText(this, "SOS Sent To ${uniqueContacts.size} Contact(s)", Toast.LENGTH_LONG).show()
         }
 
-        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-            .addOnSuccessListener { location ->
-                dispatchSmsWithLocation(location)
-            }
-            .addOnFailureListener { e ->
-                Log.w("SOS_NOTIFICATION", "getCurrentLocation failed: ${e.message}. Falling back to cached/empty location.")
-                dispatchSmsWithLocation(null)
-            }
+        if (!hasFineLocation && !hasCoarseLocation) {
+            Log.w("SOS_NOTIFICATION", "Location permission missing; sending emergency SMS with cached/unavailable location.")
+            dispatchSmsWithLocation(null)
+            return
+        }
+
+        try {
+            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { location ->
+                    dispatchSmsWithLocation(location)
+                }
+                .addOnFailureListener { e ->
+                    Log.w("SOS_NOTIFICATION", "getCurrentLocation failed: ${e.message}. Falling back to cached/empty location.")
+                    dispatchSmsWithLocation(null)
+                }
+        } catch (e: Exception) {
+            Log.w("SOS_NOTIFICATION", "Exception requesting current location for SMS: ${e.message}")
+            dispatchSmsWithLocation(null)
+        }
     }
 
     private fun startPulseAnimation() {
@@ -735,30 +809,66 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
 
         Log.d("SOS_FIREBASE", "Sender location update to path=sos_locations/$userId: lat=$latitude, lng=$longitude, status=${locationData["status"]}")
 
-        database.child("sos_locations")
-            .child(userId)
-            .setValue(locationData)
-            .addOnSuccessListener {
-                Log.d("SOS_FIREBASE", "Firebase location update SUCCESS")
-            }
-            .addOnFailureListener { e ->
-                Log.e("SOS_FIREBASE", "Firebase location update FAILED: ${e.message}. Enqueueing locally.")
-                OfflineLocationQueue.enqueueLocation(
-                    this,
-                    OfflineLocationQueue.QueuedLocation(
-                        latitude = latitude,
-                        longitude = longitude,
-                        timestamp = timestamp,
-                        status = if (isSosActive) "SOS_ACTIVE" else "SOS_STOPPED",
-                        sessionId = currentSessionId,
-                        senderUserId = userId,
-                        batteryLevel = batteryLevel
+        try {
+            val database = FirebaseDatabase.getInstance().reference
+            database.child("sos_locations")
+                .child(userId)
+                .updateChildren(locationData)
+                .addOnSuccessListener {
+                    Log.d("SOS_FIREBASE", "Firebase location update SUCCESS")
+                }
+                .addOnFailureListener { e ->
+                    Log.e("SOS_FIREBASE", "Firebase location update FAILED: ${e.message}. Enqueueing locally.")
+                    OfflineLocationQueue.enqueueLocation(
+                        this,
+                        OfflineLocationQueue.QueuedLocation(
+                            latitude = latitude,
+                            longitude = longitude,
+                            timestamp = timestamp,
+                            status = if (isSosActive) "SOS_ACTIVE" else "SOS_STOPPED",
+                            sessionId = currentSessionId,
+                            senderUserId = userId,
+                            batteryLevel = batteryLevel
+                        )
                     )
+                }
+        } catch (e: Exception) {
+            Log.e("SOS_FIREBASE", "Exception uploading location to Firebase: ${e.message}", e)
+            OfflineLocationQueue.enqueueLocation(
+                this,
+                OfflineLocationQueue.QueuedLocation(
+                    latitude = latitude,
+                    longitude = longitude,
+                    timestamp = timestamp,
+                    status = if (isSosActive) "SOS_ACTIVE" else "SOS_STOPPED",
+                    sessionId = currentSessionId,
+                    senderUserId = userId,
+                    batteryLevel = batteryLevel
                 )
-            }
+            )
+        }
+
+        if (isSosActive && currentSessionId.isNotBlank()) {
+            SosRouteHistoryManager.recordRoutePoint(
+                context = this,
+                userId = userId,
+                sessionId = currentSessionId,
+                latitude = latitude,
+                longitude = longitude,
+                timestamp = timestamp,
+                enqueueOnFailure = false
+            )
+        }
     }
 
     private fun startLiveLocationTracking() {
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            Log.w("SOS_DEBUG", "Cannot start SosTrackingService: location permission not granted.")
+            Toast.makeText(this, "Grant location permission for live SOS tracking", Toast.LENGTH_LONG).show()
+            return
+        }
         val userId = SosStateManager.getUserId(this)
         SosStateManager.startSosService(this, currentSessionId, userId)
         Log.d("SOS_DEBUG", "Delegated live location tracking to SosTrackingService.")
@@ -774,6 +884,10 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
         }
         hideStopRecordingButton()
 
+        val userId = SosStateManager.getUserId(this)
+        val stoppingSessionId = currentSessionId.ifBlank { SosStateManager.getActiveSessionId(this) }
+        SosRouteHistoryManager.stopRouteSession(this, userId, stoppingSessionId)
+
         SosStateManager.stopSosService(this)
 
         isSosActive = false
@@ -781,9 +895,8 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
 
         stopSosAlarm()
 
-        val userId = SosStateManager.getUserId(this)
         SosStateManager.setSosInactive(this)
-        SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId)
+        SosStateManager.updateFirebaseStatus("SOS_STOPPED", userId, this)
 
         restoreSosStateUI()
 

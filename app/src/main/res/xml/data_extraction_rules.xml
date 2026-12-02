@@ -1,19 +1,23 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="emergency_recordings" />
+        <exclude domain="sharedpref" path="SOS_STATE_PREFS.xml" />
+        <exclude domain="sharedpref" path="OFFLINE_SOS_PREFS.xml" />
+        <exclude domain="sharedpref" path="OFFLINE_LOCATION_QUEUE_PREFS.xml" />
+        <exclude domain="sharedpref" path="SOS_AUDIO_DELIVERY_PREFS.xml" />
+        <exclude domain="sharedpref" path="SOS_ROUTE_HISTORY_PREFS.xml" />
+        <exclude domain="sharedpref" path="PROCESSED_SOS_SESSIONS.xml" />
+        <exclude domain="sharedpref" path="SOS_WORKER_NOTIFIED_PREFS.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="emergency_recordings" />
+        <exclude domain="sharedpref" path="SOS_STATE_PREFS.xml" />
+        <exclude domain="sharedpref" path="OFFLINE_SOS_PREFS.xml" />
+        <exclude domain="sharedpref" path="OFFLINE_LOCATION_QUEUE_PREFS.xml" />
+        <exclude domain="sharedpref" path="SOS_AUDIO_DELIVERY_PREFS.xml" />
+        <exclude domain="sharedpref" path="SOS_ROUTE_HISTORY_PREFS.xml" />
+        <exclude domain="sharedpref" path="PROCESSED_SOS_SESSIONS.xml" />
+        <exclude domain="sharedpref" path="SOS_WORKER_NOTIFIED_PREFS.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

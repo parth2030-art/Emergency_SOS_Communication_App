@@ -1,0 +1,10 @@
+00:31:49.266 [NamespaceSystem-akka.actor.default-dispatcher-5] INFO akka.event.slf4j.Slf4jLogger - Slf4jLogger started
+00:31:49.422 [main] INFO com.firebase.server.forge.App$ - Listening at 127.0.0.1:9000
+00:31:55.741 [NamespaceSystem-akka.actor.default-dispatcher-5] INFO com.firebase.core.namespace.NamespaceActor - fake-server successfully activated FBKV (SurveyIdle(0)) wait: 146ms, init: 0ms
+00:31:55.801 [NamespaceSystem-blocking-namespace-operation-dispatcher-8] INFO com.firebase.core.namespace.StateManager - Namespace fake-server status Active to Active
+00:31:55.829 [FirebaseWorkerPool-1-3] WARN com.firebase.core.persistence.backend.dummy.EmulatorMetadataPersistence - Multiple projectIds are not recommended in single project mode. Requested 
+namespace emergency-sos-a3449-default-rtdb, but the emulator is configured for fake-server. To 
+opt-out of single project mode add/set the singleProjectMode: false property in 
+the firebase.json emulators config. 
+00:31:55.833 [NamespaceSystem-akka.actor.default-dispatcher-6] INFO com.firebase.core.namespace.NamespaceActor - emergency-sos-a3449-default-rtdb successfully activated FBKV (SurveyIdle(0)) wait: 1ms, init: 0ms
+00:31:55.866 [NamespaceSystem-blocking-namespace-operation-dispatcher-8] INFO com.firebase.core.namespace.StateManager - Namespace emergency-sos-a3449-default-rtdb status Active to Active
