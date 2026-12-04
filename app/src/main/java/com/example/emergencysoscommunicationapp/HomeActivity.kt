@@ -52,6 +52,27 @@ class HomeActivity : AppCompatActivity() {
         private const val KEY_IS_SOS_ACTIVE = "is_sos_active"
         private const val KEY_SESSION_ID = "active_session_id"
         private const val PERMISSION_REQUEST_SOS_RECORD_AUDIO = 301
+        internal const val ASSISTANT_AUTO_LAUNCH_DELAY_MS = 10_000L
+
+        internal fun shouldScheduleAssistantLaunch(
+            sessionId: String?,
+            alreadyScheduledSessionId: String?
+        ): Boolean {
+            val clean = sessionId?.trim().orEmpty()
+            if (clean.isEmpty()) return false
+            return clean != alreadyScheduledSessionId?.trim().orEmpty()
+        }
+
+        internal fun shouldLaunchAssistantForSession(
+            scheduledSessionId: String?,
+            isSosCurrentlyActive: Boolean,
+            currentActiveSessionId: String?
+        ): Boolean {
+            if (!isSosCurrentlyActive) return false
+            val scheduled = scheduledSessionId?.trim().orEmpty()
+            val active = currentActiveSessionId?.trim().orEmpty()
+            return scheduled.isNotEmpty() && scheduled == active
+        }
     }
 
     private val fusedLocationClient by lazy {
@@ -73,8 +94,26 @@ class HomeActivity : AppCompatActivity() {
     private var isReceiverRegistered = false
     private var isRecordingReceiverRegistered = false
     private var isDeliveryReceiverRegistered = false
+    private var isSirenDuckReceiverRegistered = false
+
+    private val sirenDuckReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AssistantVoiceManager.ACTION_VOICE_SIREN_DUCK) {
+                val duck = intent.getBooleanExtra(AssistantVoiceManager.EXTRA_DUCK_SIREN, false)
+                try {
+                    val vol = if (duck) 0.08f else 1.0f
+                    mediaPlayer?.setVolume(vol, vol)
+                } catch (_: Exception) {
+                    // Ignore if mediaPlayer is not initialized or released
+                }
+            }
+        }
+    }
 
     private val recordingCountdownHandler = Handler(Looper.getMainLooper())
+    private val assistantLaunchHandler = Handler(Looper.getMainLooper())
+    private var assistantLaunchRunnable: Runnable? = null
+    private var scheduledAssistantSessionId: String? = null
     private val recordingCountdownRunnable = object : Runnable {
         override fun run() {
             if (AudioRecordingManager.isRecording) {
@@ -95,6 +134,7 @@ class HomeActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == SosStateManager.ACTION_SOS_STOPPED) {
                 Log.d("HomeActivity", "Received ACTION_SOS_STOPPED broadcast. Restoring UI.")
+                cancelScheduledAssistantLaunch()
                 if (AudioRecordingManager.isRecording) {
                     val savedFile = AudioRecordingManager.stopRecording(this@HomeActivity)
                     if (savedFile != null) {
@@ -219,6 +259,13 @@ class HomeActivity : AppCompatActivity() {
             startActivity(Intent(this, AudioRecordingsActivity::class.java))
         }
 
+        findViewById<MaterialButton>(R.id.btnEmergencyAssistant)?.setOnClickListener {
+            openEmergencyAssistant(
+                sessionId = if (SosStateManager.isSosActive(this)) SosStateManager.getActiveSessionId(this) else "",
+                launchSource = EmergencyAssistantActivity.SOURCE_MANUAL
+            )
+        }
+
         audioDeliveryStatusContainer?.setOnClickListener {
             if (AudioDeliveryManager.currentState == AudioDeliveryManager.DeliveryState.FAILED ||
                 AudioDeliveryManager.currentState == AudioDeliveryManager.DeliveryState.PENDING) {
@@ -233,6 +280,18 @@ class HomeActivity : AppCompatActivity() {
         startPulseAnimation()
         updateLocationStatusUI()
         updateAudioDeliveryUI()
+
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                sirenDuckReceiver,
+                IntentFilter(AssistantVoiceManager.ACTION_VOICE_SIREN_DUCK),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isSirenDuckReceiverRegistered = true
+        } catch (_: Exception) {
+            isSirenDuckReceiverRegistered = false
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -579,9 +638,53 @@ class HomeActivity : AppCompatActivity() {
                 Log.e("SOS_DEBUG", "Audio recording setup failed (continuing SOS): ${e.message}", e)
                 Toast.makeText(this, "Audio recording unavailable", Toast.LENGTH_SHORT).show()
             }
+
+            // 5. Schedule Emergency Assistant to open automatically 10 seconds after SOS activation
+            scheduleEmergencyAssistantLaunch(currentSessionId)
         } finally {
             isSosStarting = false
         }
+    }
+
+    private fun scheduleEmergencyAssistantLaunch(sessionId: String) {
+        if (!shouldScheduleAssistantLaunch(sessionId, scheduledAssistantSessionId)) {
+            return
+        }
+        cancelScheduledAssistantLaunch()
+        scheduledAssistantSessionId = sessionId
+        val runnable = Runnable {
+            assistantLaunchRunnable = null
+            scheduledAssistantSessionId = null
+            if (isFinishing || isDestroyed) return@Runnable
+            val stillActive = shouldLaunchAssistantForSession(
+                scheduledSessionId = sessionId,
+                isSosCurrentlyActive = SosStateManager.isSosActive(this@HomeActivity),
+                currentActiveSessionId = SosStateManager.getActiveSessionId(this@HomeActivity)
+            )
+            if (stillActive) {
+                openEmergencyAssistant(
+                    sessionId = sessionId,
+                    launchSource = EmergencyAssistantActivity.SOURCE_SOS_AUTO_TIMER
+                )
+            }
+        }
+        assistantLaunchRunnable = runnable
+        assistantLaunchHandler.postDelayed(runnable, ASSISTANT_AUTO_LAUNCH_DELAY_MS)
+        Log.d("SOS_DEBUG", "Scheduled Emergency Assistant launch in 10s for session $sessionId")
+    }
+
+    private fun cancelScheduledAssistantLaunch() {
+        assistantLaunchRunnable?.let { assistantLaunchHandler.removeCallbacks(it) }
+        assistantLaunchRunnable = null
+        scheduledAssistantSessionId = null
+    }
+
+    private fun openEmergencyAssistant(sessionId: String, launchSource: String) {
+        val intent = Intent(this, EmergencyAssistantActivity::class.java).apply {
+            putExtra(EmergencyAssistantActivity.EXTRA_SOS_SESSION_ID, sessionId)
+            putExtra(EmergencyAssistantActivity.EXTRA_LAUNCH_SOURCE, launchSource)
+        }
+        startActivity(intent)
     }
 
     private fun normalizePhone(phone: String): String {
@@ -886,6 +989,8 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
     }
 
     private fun stopLiveLocationTracking() {
+        cancelScheduledAssistantLaunch()
+
         // Stop and finalize emergency audio recording if active
         if (AudioRecordingManager.isRecording) {
             val savedFile = AudioRecordingManager.stopRecording(this)
@@ -994,6 +1099,15 @@ emergencysos://livetrack?senderUserId=$userId&sosSessionId=$currentSessionId
     }
 
     override fun onDestroy() {
+        cancelScheduledAssistantLaunch()
+        if (isSirenDuckReceiverRegistered) {
+            try {
+                unregisterReceiver(sirenDuckReceiver)
+            } catch (_: Exception) {
+                // Ignore
+            }
+            isSirenDuckReceiverRegistered = false
+        }
         countdownTimer?.cancel()
         countdownTimer = null
         if (countdownDialog?.isShowing == true) {

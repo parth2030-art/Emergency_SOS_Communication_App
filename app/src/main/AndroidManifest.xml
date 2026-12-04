@@ -19,6 +19,19 @@
         android:name="android.hardware.telephony"
         android:required="false" />
 
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+    </queries>
+
     <application
         android:name=".EmergencySosApplication"
         android:allowBackup="true"
@@ -111,6 +124,10 @@
 
         <activity
             android:name=".AudioRecordingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".EmergencyAssistantActivity"
             android:exported="false" />
 
     </application>

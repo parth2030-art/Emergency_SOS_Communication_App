@@ -27,6 +27,26 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"/>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnEmergencyAssistant"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="Assistant"
+            android:textAllCaps="false"
+            android:textColor="@color/white"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            app:cornerRadius="18dp"
+            app:strokeColor="#55FFFFFF"
+            app:strokeWidth="1dp"
+            android:layout_marginEnd="6dp"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/btnRecordings"/>
+
         <ImageButton
             android:id="@+id/btnRecordings"
             android:layout_width="48dp"
