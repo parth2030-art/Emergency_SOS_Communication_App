@@ -1,35 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Primary Palette (Crimson Red) -->
-    <color name="primary">#C62828</color>
-    <color name="primary_dark">#8E0000</color>
-    <color name="primary_light">#FF8A80</color>
-    <color name="primary_container">#FFD8D6</color>
-    <color name="on_primary_container">#410002</color>
+    <!-- AlertX Purple Neon Glassmorphism System -->
+    <color name="alertx_bg_black">#07060B</color>
+    <color name="alertx_bg_deep_purple">#120A24</color>
+    <color name="alertx_bg_violet_mid">#1D1038</color>
+    <color name="alertx_surface_glass">#CC161229</color>
+    <color name="alertx_surface_card">#161229</color>
+    <color name="alertx_surface_elevated">#221B3D</color>
+    <color name="alertx_neon_purple">#9D4EDD</color>
+    <color name="alertx_neon_lavender">#C77DFF</color>
+    <color name="alertx_neon_glow">#E0AAFF</color>
+    <color name="alertx_violet_stroke">#669D4EDD</color>
+    <color name="alertx_crimson_alert">#FF2E63</color>
+    <color name="alertx_cyan">#38BDF8</color>
+
+    <!-- Primary Palette (Preserved Token Names mapped to AlertX Purple Neon) -->
+    <color name="primary">#9D4EDD</color>
+    <color name="primary_dark">#5A189A</color>
+    <color name="primary_light">#C77DFF</color>
+    <color name="primary_container">#2B194D</color>
+    <color name="on_primary_container">#F3E8FF</color>
 
     <!-- Neutral Colors -->
     <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
-    <color name="bg_light">#F8F9FA</color>
-    <color name="bg_dark">#121214</color>
-    <color name="card_bg_light">#FFFFFF</color>
-    <color name="card_bg_dark">#1E1E24</color>
+    <color name="white">#F5F3FF</color>
+    <color name="bg_light">#07060B</color>
+    <color name="bg_dark">#07060B</color>
+    <color name="card_bg_light">#161229</color>
+    <color name="card_bg_dark">#161229</color>
 
-    <!-- Secondary Gray Accent Palette -->
-    <color name="dark_gray">#2C2C35</color>
-    <color name="medium_gray">#616170</color>
-    <color name="light_gray">#E2E2EA</color>
-    <color name="divider_gray">#BDBDBD</color>
+    <!-- Secondary Slate-Violet Accent Palette -->
+    <color name="dark_gray">#241D3D</color>
+    <color name="medium_gray">#8C82B0</color>
+    <color name="light_gray">#D8D0F0</color>
+    <color name="divider_gray">#3D335C</color>
 
     <!-- Status Colors -->
-    <color name="success_green">#2E7D32</color>
-    <color name="success_green_bg">#E8F5E9</color>
-    <color name="error_red">#D32F2F</color>
-    <color name="error_red_bg">#FFEBEE</color>
-    <color name="gold_warning">#FFA000</color>
-    <color name="guardian_blue">#1976D2</color>
+    <color name="success_green">#00E676</color>
+    <color name="success_green_bg">#122E22</color>
+    <color name="error_red">#FF2E63</color>
+    <color name="error_red_bg">#331020</color>
+    <color name="gold_warning">#FFB300</color>
+    <color name="guardian_blue">#7B2CBF</color>
 
-    <!-- Glassmorphic overlays -->
-    <color name="glass_white_overlay">#33FFFFFF</color>
-    <color name="glass_dark_overlay">#26000000</color>
+    <!-- Glassmorphic Overlays -->
+    <color name="glass_white_overlay">#26C77DFF</color>
+    <color name="glass_dark_overlay">#B30A0814</color>
 </resources>

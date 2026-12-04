@@ -1,133 +1,135 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    android:id="@+id/cc1"
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true"
     android:background="@drawable/bg_emergency_gradient">
 
-    <!-- Center Content Container -->
-    <LinearLayout
-        android:id="@+id/centerContainer"
-        android:layout_width="wrap_content"
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/cc1"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:gravity="center"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toTopOf="@id/bottomContainer"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintVertical_bias="0.45">
+        android:padding="24dp">
 
-        <!-- Glassmorphic Logo Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="160dp"
-            android:layout_height="160dp"
-            app:cardCornerRadius="80dp"
-            app:cardBackgroundColor="@color/glass_white_overlay"
-            app:strokeWidth="1.5dp"
-            app:strokeColor="#80FF8A80"
-            app:cardElevation="12dp"
-            android:layout_marginBottom="28dp">
+        <LinearLayout
+            android:id="@+id/centerContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:gravity="center"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toTopOf="@id/bottomContainer"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintVertical_bias="0.45">
 
+            <!-- Neon Purple Concentric Emblem -->
             <FrameLayout
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:padding="24dp">
+                android:layout_width="184dp"
+                android:layout_height="184dp"
+                android:background="@drawable/bg_sos_pulse"
+                android:layout_marginBottom="24dp">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="136dp"
+                    android:layout_height="136dp"
+                    android:layout_gravity="center"
+                    app:cardCornerRadius="68dp"
+                    app:cardBackgroundColor="@color/alertx_surface_card"
+                    app:strokeWidth="2dp"
+                    app:strokeColor="@color/alertx_neon_lavender"
+                    app:cardElevation="12dp">
+
+                    <ImageView
+                        android:id="@+id/imgLogo"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:padding="26dp"
+                        android:src="@drawable/ic_shield"
+                        app:tint="@color/alertx_neon_glow"
+                        android:contentDescription="AlertX Logo"
+                        android:scaleType="fitCenter" />
+                </com.google.android.material.card.MaterialCardView>
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/txtTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ALERTX"
+                android:textColor="@color/white"
+                android:textSize="34sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.22"
+                android:gravity="center" />
+
+            <TextView
+                android:id="@+id/txtSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Autonomous Personal Safety Network"
+                android:textColor="@color/light_gray"
+                android:textSize="14sp"
+                android:letterSpacing="0.04"
+                android:gravity="center"
+                android:layout_marginTop="8dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center"
+                android:background="@drawable/bg_status_pill"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="8dp"
+                android:layout_marginTop="20dp">
 
                 <ImageView
-                    android:id="@+id/imgLogo"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:src="@drawable/sos_logo"
-                    android:contentDescription="Emergency SOS Logo"
-                    android:scaleType="fitCenter"/>
-            </FrameLayout>
-        </com.google.android.material.card.MaterialCardView>
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:src="@drawable/ic_status_dot"
+                    app:tint="@color/alertx_neon_lavender"
+                    android:layout_marginEnd="8dp" />
 
-        <!-- App Title -->
-        <TextView
-            android:id="@+id/txtTitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="EMERGENCY SOS"
-            android:textColor="@color/white"
-            android:textSize="28sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.15"
-            android:gravity="center"/>
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NEON SHIELD • READY"
+                    android:textColor="@color/alertx_neon_glow"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.12" />
+            </LinearLayout>
+        </LinearLayout>
 
-        <!-- Subtitle -->
-        <TextView
-            android:id="@+id/txtSubtitle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Stay Safe, We're Here to Help"
-            android:textColor="@color/light_gray"
-            android:textSize="15sp"
-            android:alpha="0.85"
-            android:letterSpacing="0.04"
-            android:gravity="center"
-            android:layout_marginTop="8dp"/>
-
-        <!-- Feature Pill Tag -->
         <LinearLayout
+            android:id="@+id/bottomContainer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:gravity="center"
-            android:background="@drawable/bg_status_pill"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="6dp"
-            android:layout_marginTop="20dp">
+            android:layout_marginBottom="16dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
 
-            <ImageView
-                android:layout_width="6dp"
-                android:layout_height="6dp"
-                android:src="@drawable/ic_status_dot"
-                app:tint="@color/primary_light"
-                android:layout_marginEnd="8dp"/>
+            <ProgressBar
+                android:id="@+id/progressBar"
+                style="?android:attr/progressBarStyleSmall"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:indeterminateTint="@color/alertx_neon_lavender"
+                android:layout_marginBottom="8dp" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="RAPID RESPONSE SYSTEM"
-                android:textColor="@color/white"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1"/>
+                android:text="Initializing secure channels..."
+                android:textColor="@color/medium_gray"
+                android:textSize="12sp" />
         </LinearLayout>
-    </LinearLayout>
 
-    <!-- Bottom Loading Section -->
-    <LinearLayout
-        android:id="@+id/bottomContainer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:gravity="center"
-        android:layout_marginBottom="48dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <ProgressBar
-            android:id="@+id/progressBar"
-            style="?android:attr/progressBarStyle"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:indeterminateTint="@color/primary_light"
-            android:layout_marginBottom="12dp"/>
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Initializing safety protocols..."
-            android:textColor="@color/light_gray"
-            android:textSize="12sp"
-            android:alpha="0.6"/>
-    </LinearLayout>
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</ScrollView>

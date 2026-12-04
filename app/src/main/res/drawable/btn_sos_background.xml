@@ -1,16 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#80FFFFFF">
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="100dp"
+                android:startColor="#E0AAFF"
+                android:centerColor="#9D4EDD"
+                android:endColor="#5A189A" />
+            <stroke android:width="2.5dp" android:color="#F3E8FF" />
+        </shape>
+    </item>
     <item>
         <shape android:shape="oval">
             <gradient
-                android:angle="270"
-                android:endColor="#9F0007"
-                android:startColor="#E53935"
-                android:type="linear" />
-            <size
-                android:width="180dp"
-                android:height="180dp" />
+                android:type="radial"
+                android:gradientRadius="110dp"
+                android:startColor="#C77DFF"
+                android:centerColor="#7B2CBF"
+                android:endColor="#3C096C" />
+            <stroke android:width="2dp" android:color="#C77DFF" />
         </shape>
     </item>
-</ripple>
+</selector>

@@ -1,15 +1,18 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Base.Theme.EmergencySOSCommunicationApp" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your light theme here. -->
-        <item name="colorPrimary">@color/primary</item>
+    <!-- AlertX Futuristic Neon Glassmorphism Theme -->
+    <style name="Base.Theme.EmergencySOSCommunicationApp" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/alertx_neon_purple</item>
         <item name="colorPrimaryDark">@color/primary_dark</item>
-        <item name="colorAccent">@color/primary_light</item>
-        
-        <item name="android:windowBackground">@color/bg_light</item>
-        <item name="colorSurface">@color/card_bg_light</item>
-        <item name="colorOnSurface">@color/dark_gray</item>
-        <item name="colorSecondary">@color/medium_gray</item>
+        <item name="colorAccent">@color/alertx_neon_lavender</item>
+
+        <item name="android:windowBackground">@color/alertx_bg_black</item>
+        <item name="colorSurface">@color/alertx_surface_card</item>
+        <item name="colorOnSurface">@color/white</item>
+        <item name="colorSecondary">@color/alertx_neon_lavender</item>
+        <item name="android:textColorPrimary">@color/white</item>
+        <item name="android:textColorSecondary">@color/light_gray</item>
+        <item name="android:statusBarColor">@color/alertx_bg_black</item>
+        <item name="android:navigationBarColor">@color/alertx_bg_black</item>
     </style>
 
     <style name="Theme.EmergencySOSCommunicationApp" parent="Base.Theme.EmergencySOSCommunicationApp" />

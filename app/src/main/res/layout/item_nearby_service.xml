@@ -2,21 +2,17 @@
 <com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/AlertX.Card.Glass"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="10dp"
-    app:cardBackgroundColor="@color/card_bg_dark"
-    app:cardCornerRadius="12dp"
-    app:strokeWidth="1dp"
-    app:strokeColor="@color/medium_gray"
-    app:cardElevation="1dp">
+    android:layout_marginBottom="10dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:padding="12dp">
+        android:padding="14dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -39,7 +35,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Hospital • 1.2 km"
-                android:textColor="@color/primary_light"
+                android:textColor="@color/alertx_neon_glow"
                 android:textSize="13sp"
                 android:layout_marginTop="2dp" />
 
@@ -48,21 +44,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Hours unverified"
-                android:textColor="@color/light_gray"
+                android:textColor="@color/medium_gray"
                 android:textSize="12sp"
                 android:layout_marginTop="2dp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnDirections"
+            style="@style/AlertX.Button.NeonPrimary"
             android:layout_width="wrap_content"
             android:layout_height="44dp"
             android:text="Directions"
-            android:textAllCaps="false"
-            android:textColor="@color/white"
-            android:textSize="13sp"
-            app:backgroundTint="@color/guardian_blue"
-            app:cornerRadius="10dp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
 </com.google.android.material.card.MaterialCardView>

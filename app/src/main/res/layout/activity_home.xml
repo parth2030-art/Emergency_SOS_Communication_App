@@ -1,409 +1,427 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true"
     android:background="@drawable/bg_emergency_gradient">
 
-    <!-- Top Toolbar -->
     <androidx.constraintlayout.widget.ConstraintLayout
-        android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="64dp"
-        android:paddingHorizontal="16dp"
-        app:layout_constraintTop_toTopOf="parent">
+        android:layout_height="wrap_content"
+        android:paddingBottom="20dp">
 
-        <TextView
-            android:id="@+id/txtAppName"
+        <!-- Top Futuristic HUD Bar -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/topBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp"
+            android:background="@drawable/bg_alertx_top_bar"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginEnd="8dp"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/btnRecordings">
+
+                <TextView
+                    android:id="@+id/txtAppName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="ALERTX"
+                    android:textColor="@color/white"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.18" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NEON GUARDIAN SYSTEM"
+                    android:textColor="@color/alertx_neon_lavender"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.12" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnRecordings"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:src="@drawable/ic_mic"
+                android:background="@drawable/bg_circular_action"
+                android:padding="10dp"
+                app:tint="@color/alertx_neon_glow"
+                android:contentDescription="Emergency Audio Recordings"
+                android:layout_marginEnd="10dp"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toStartOf="@id/btnSettings" />
+
+            <ImageButton
+                android:id="@+id/btnSettings"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:src="@drawable/ic_settings"
+                android:background="@drawable/bg_circular_action"
+                android:padding="10dp"
+                app:tint="@color/alertx_neon_glow"
+                android:contentDescription="Settings"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <!-- Compact Telemetry Status Pills -->
+        <LinearLayout
+            android:id="@+id/statusContainer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="EMERGENCY SOS"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/bg_status_pill"
+            android:paddingVertical="7dp"
+            android:paddingHorizontal="14dp"
+            android:layout_marginTop="12dp"
+            app:layout_constraintTop_toBottomOf="@id/topBar"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+            <ImageView
+                android:id="@+id/imgStatusDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:src="@drawable/ic_status_dot"
+                app:tint="@color/success_green"
+                android:layout_marginEnd="8dp" />
+
+            <TextView
+                android:id="@+id/txtLocationStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="GPS Signal Ready"
+                android:textColor="@color/white"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/audioDeliveryStatusContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/bg_status_pill"
+            android:paddingVertical="6dp"
+            android:paddingHorizontal="14dp"
+            android:layout_marginTop="8dp"
+            android:clickable="true"
+            android:focusable="true"
+            app:layout_constraintTop_toBottomOf="@id/statusContainer"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+            <ImageView
+                android:id="@+id/imgDeliveryStatus"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:src="@drawable/ic_mic"
+                app:tint="@color/alertx_neon_lavender"
+                android:layout_marginEnd="6dp" />
+
+            <TextView
+                android:id="@+id/txtDeliveryStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Audio Shield Standby"
+                android:textColor="@color/light_gray"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStopRecordingHome"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:visibility="gone"
+            android:text="Stop Recording (20s)"
             android:textColor="@color/white"
-            android:textSize="20sp"
+            android:textSize="12sp"
+            android:textAllCaps="false"
+            app:backgroundTint="@color/error_red"
+            app:cornerRadius="19dp"
+            android:layout_marginTop="8dp"
+            app:layout_constraintTop_toBottomOf="@id/audioDeliveryStatusContainer"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
+
+        <!-- Radial SOS Hub -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/radialHub"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:minHeight="340dp"
+            android:paddingVertical="12dp"
+            app:layout_constraintTop_toBottomOf="@id/btnStopRecordingHome"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+            <!-- Central Circular Purple Neon SOS Orb -->
+            <FrameLayout
+                android:id="@+id/sosButtonContainer"
+                android:layout_width="184dp"
+                android:layout_height="184dp"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent">
+
+                <ImageView
+                    android:id="@+id/sosPulseRing"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:src="@drawable/bg_sos_pulse"
+                    android:contentDescription="SOS Pulse Glow" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@+id/btnSOS"
+                    android:layout_width="136dp"
+                    android:layout_height="136dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/btn_sos_background"
+                    android:text="SOS"
+                    android:textColor="@color/white"
+                    android:textSize="32sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.12"
+                    android:elevation="12dp" />
+            </FrameLayout>
+
+            <!-- Floating Radial Button 1: Live Location (Top-Left) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/btnLocation"
+                android:layout_width="82dp"
+                android:layout_height="82dp"
+                app:cardCornerRadius="41dp"
+                app:cardBackgroundColor="@color/alertx_surface_glass"
+                app:strokeWidth="1.5dp"
+                app:strokeColor="@color/alertx_neon_lavender"
+                app:cardElevation="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                app:layout_constraintCircle="@id/sosButtonContainer"
+                app:layout_constraintCircleRadius="134dp"
+                app:layout_constraintCircleAngle="315">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="6dp">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:src="@drawable/ic_location"
+                        app:tint="@color/alertx_neon_glow" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Location"
+                        android:textColor="@color/white"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Floating Radial Button 2: Emergency Contacts (Top-Right) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/btnContacts"
+                android:layout_width="82dp"
+                android:layout_height="82dp"
+                app:cardCornerRadius="41dp"
+                app:cardBackgroundColor="@color/alertx_surface_glass"
+                app:strokeWidth="1.5dp"
+                app:strokeColor="@color/alertx_neon_lavender"
+                app:cardElevation="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                app:layout_constraintCircle="@id/sosButtonContainer"
+                app:layout_constraintCircleRadius="134dp"
+                app:layout_constraintCircleAngle="45">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:padding="6dp">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:src="@drawable/ic_contacts"
+                        app:tint="@color/alertx_neon_glow" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Contacts"
+                        android:textColor="@color/white"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Floating Radial Button 3: Call Contact (Bottom-Left) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/btnCall"
+                android:layout_width="82dp"
+                android:layout_height="82dp"
+                app:cardCornerRadius="41dp"
+                app:cardBackgroundColor="@color/alertx_surface_glass"
+                app:strokeWidth="1.5dp"
+                app:strokeColor="@color/alertx_neon_lavender"
+                app:cardElevation="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                app:layout_constraintCircle="@id/sosButtonContainer"
+                app:layout_constraintCircleRadius="134dp"
+                app:layout_constraintCircleAngle="225">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:padding="6dp">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:src="@drawable/ic_call"
+                        app:tint="@color/alertx_neon_glow" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Call"
+                        android:textColor="@color/white"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Floating Radial Button 4: Send SMS (Bottom-Right) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/btnSMS"
+                android:layout_width="82dp"
+                android:layout_height="82dp"
+                app:cardCornerRadius="41dp"
+                app:cardBackgroundColor="@color/alertx_surface_glass"
+                app:strokeWidth="1.5dp"
+                app:strokeColor="@color/alertx_neon_lavender"
+                app:cardElevation="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                app:layout_constraintCircle="@id/sosButtonContainer"
+                app:layout_constraintCircleRadius="134dp"
+                app:layout_constraintCircleAngle="135">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:padding="6dp">
+
+                    <ImageView
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:src="@drawable/ic_sms"
+                        app:tint="@color/alertx_neon_glow" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Send SMS"
+                        android:textColor="@color/white"
+                        android:textSize="10sp"
+                        android:textStyle="bold"
+                        android:layout_marginTop="3dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <TextView
+            android:id="@+id/txtInstruction"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Tap SOS to alert guardians &amp; start emergency response"
+            android:textColor="@color/medium_gray"
+            android:textSize="12sp"
+            android:gravity="center"
+            android:paddingHorizontal="20dp"
+            app:layout_constraintTop_toBottomOf="@id/radialHub"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
+
+        <!-- Floating Emergency Assistant Pill -->
+
+        <!-- Stop SOS Pill -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnStopSOS"
+            android:visibility="gone"
+            android:layout_width="0dp"
+            android:layout_height="56dp"
+            android:layout_marginHorizontal="24dp"
+            android:layout_marginTop="12dp"
+            android:text="STOP SOS"
+            android:textColor="@color/white"
+            android:textSize="16sp"
             android:textStyle="bold"
-            android:letterSpacing="0.1"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"/>
+            app:icon="@drawable/ic_stop"
+            app:iconTint="@color/white"
+            app:backgroundTint="@color/error_red"
+            app:cornerRadius="28dp"
+            app:layout_constraintTop_toBottomOf="@id/btnEmergencyAssistant"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnEmergencyAssistant"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:text="Assistant"
-            android:textAllCaps="false"
-            android:textColor="@color/white"
-            android:textSize="12sp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:paddingHorizontal="10dp"
-            app:cornerRadius="18dp"
-            app:strokeColor="#55FFFFFF"
-            app:strokeWidth="1dp"
-            android:layout_marginEnd="6dp"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/btnRecordings"/>
-
-        <ImageButton
-            android:id="@+id/btnRecordings"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:src="@drawable/ic_mic"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            app:tint="@color/white"
-            android:contentDescription="Emergency Audio Recordings"
-            android:layout_marginEnd="8dp"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/btnSettings"/>
-
-        <ImageButton
-            android:id="@+id/btnSettings"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:src="@drawable/ic_settings"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            app:tint="@color/white"
-            android:contentDescription="Settings"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"/>
-    </androidx.constraintlayout.widget.ConstraintLayout>
-
-    <!-- Location Status Pill -->
-    <LinearLayout
-        android:id="@+id/statusContainer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:background="@drawable/bg_status_pill"
-        android:paddingVertical="8dp"
-        android:paddingHorizontal="16dp"
-        android:layout_marginTop="8dp"
-        app:layout_constraintTop_toBottomOf="@id/topBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <ImageView
-            android:id="@+id/imgStatusDot"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:src="@drawable/ic_status_dot"
-            app:tint="@color/success_green"
-            android:layout_marginEnd="8dp"/>
-
-        <TextView
-            android:id="@+id/txtLocationStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Location Enabled"
-            android:textColor="@color/white"
+            style="@style/AlertX.Button.GlassOutlined"
+            android:layout_width="0dp"
+            android:layout_height="54dp"
+            android:layout_marginHorizontal="24dp"
+            android:text="Emergency Assistant &amp; Nearby Help"
             android:textSize="14sp"
-            android:textStyle="bold"/>
-    </LinearLayout>
-
-    <!-- Audio Delivery Status Pill (Visible whenever there is a delivery or recording status) -->
-    <LinearLayout
-        android:id="@+id/audioDeliveryStatusContainer"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:background="@drawable/bg_status_pill"
-        android:paddingVertical="6dp"
-        android:paddingHorizontal="14dp"
-        android:layout_marginTop="6dp"
-        android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/statusContainer"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <ImageView
-            android:id="@+id/imgDeliveryStatus"
-            android:layout_width="14dp"
-            android:layout_height="14dp"
-            android:src="@drawable/ic_mic"
-            app:tint="@color/white"
-            android:layout_marginEnd="6dp"/>
-
-        <TextView
-            android:id="@+id/txtDeliveryStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="🎙️ Audio Recording"
-            android:textColor="@color/white"
-            android:textSize="12sp"
-            android:textStyle="bold"/>
-    </LinearLayout>
-
-    <!-- Stop Recording Button (directly above existing SOS button, visible only during active recording) -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnStopRecordingHome"
-        android:layout_width="wrap_content"
-        android:layout_height="48dp"
-        android:text="Stop Recording (20s)"
-        android:textColor="@color/white"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        app:icon="@drawable/ic_stop"
-        app:iconTint="@color/white"
-        app:backgroundTint="@color/error_red"
-        app:cornerRadius="24dp"
-        android:visibility="gone"
-        android:layout_marginTop="8dp"
-        app:layout_constraintTop_toBottomOf="@id/audioDeliveryStatusContainer"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:elevation="6dp"/>
-
-    <!-- Circular SOS Button Container (for pulse effect) -->
-    <FrameLayout
-        android:id="@+id/sosButtonContainer"
-        android:layout_width="220dp"
-        android:layout_height="220dp"
-        app:layout_constraintTop_toBottomOf="@id/btnStopRecordingHome"
-        app:layout_goneMarginTop="16dp"
-        app:layout_constraintBottom_toTopOf="@id/quickActionsTitle"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginTop="12dp">
-
-        <!-- Outer Pulse Ring -->
-        <View
-            android:id="@+id/sosPulseRing"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@drawable/bg_sos_pulse"
-            android:alpha="0.2"/>
-
-        <Button
-            android:id="@+id/btnSOS"
-            android:layout_width="180dp"
-            android:layout_height="180dp"
-            android:layout_gravity="center"
-            android:text="SOS"
-            android:textColor="@color/white"
-            android:textSize="36sp"
             android:textStyle="bold"
-            android:background="@drawable/btn_sos_background"
-            app:backgroundTint="@null"
-            android:elevation="8dp"/>
-    </FrameLayout>
+            app:backgroundTint="@color/alertx_surface_card"
+            app:cornerRadius="27dp"
+            app:icon="@drawable/ic_assistant"
+            app:iconTint="@color/alertx_neon_glow"
+            app:strokeColor="@color/alertx_neon_lavender"
+            app:strokeWidth="1.5dp"
+            tools:layout_editor_absoluteX="48dp"
+            tools:layout_editor_absoluteY="601dp" />
 
-    <TextView
-        android:id="@+id/txtInstruction"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Tap the button in emergency situation"
-        android:textColor="@color/light_gray"
-        android:textSize="13sp"
-        app:layout_constraintTop_toBottomOf="@id/sosButtonContainer"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:layout_marginTop="8dp"/>
-
-    <TextView
-        android:id="@+id/quickActionsTitle"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="QUICK ACTIONS"
-        android:textColor="@color/white"
-        android:textSize="12sp"
-        android:textStyle="bold"
-        android:letterSpacing="0.15"
-        android:alpha="0.7"
-        app:layout_constraintBottom_toTopOf="@id/gridFlow"
-        app:layout_constraintStart_toStartOf="parent"
-        android:layout_marginStart="24dp"
-        android:layout_marginBottom="8dp"/>
-
-    <!-- Grid Layout using ConstraintLayout Flow -->
-    <androidx.constraintlayout.helper.widget.Flow
-        android:id="@+id/gridFlow"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginBottom="24dp"
-        app:flow_maxElementsWrap="2"
-        app:flow_wrapMode="aligned"
-        app:flow_horizontalGap="12dp"
-        app:flow_verticalGap="12dp"
-        app:constraint_referenced_ids="btnContacts,btnCall,btnSMS,btnLocation"
-        app:layout_constraintBottom_toTopOf="@id/btnStopSOS"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"/>
-
-    <!-- Features Cards -->
-    <!-- Emergency Contacts Card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/btnContacts"
-        android:layout_width="0dp"
-        android:layout_height="100dp"
-        app:cardCornerRadius="16dp"
-        app:cardBackgroundColor="@color/glass_white_overlay"
-        app:strokeWidth="1dp"
-        app:strokeColor="#33FFFFFF"
-        app:cardElevation="0dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:src="@drawable/ic_contacts"
-                app:tint="@color/primary_light"
-                android:layout_marginBottom="8dp"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Contacts"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"/>
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-    <!-- Call Emergency Contact Card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/btnCall"
-        android:layout_width="0dp"
-        android:layout_height="100dp"
-        app:cardCornerRadius="16dp"
-        app:cardBackgroundColor="@color/glass_white_overlay"
-        app:strokeWidth="1dp"
-        app:strokeColor="#33FFFFFF"
-        app:cardElevation="0dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:src="@drawable/ic_call"
-                app:tint="@color/primary_light"
-                android:layout_marginBottom="8dp"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Call Contact"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"/>
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-    <!-- Send Test SMS Card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/btnSMS"
-        android:layout_width="0dp"
-        android:layout_height="100dp"
-        app:cardCornerRadius="16dp"
-        app:cardBackgroundColor="@color/glass_white_overlay"
-        app:strokeWidth="1dp"
-        app:strokeColor="#33FFFFFF"
-        app:cardElevation="0dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:src="@drawable/ic_sms"
-                app:tint="@color/primary_light"
-                android:layout_marginBottom="8dp"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Send SMS"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"/>
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-    <!-- Live Location Card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/btnLocation"
-        android:layout_width="0dp"
-        android:layout_height="100dp"
-        app:cardCornerRadius="16dp"
-        app:cardBackgroundColor="@color/glass_white_overlay"
-        app:strokeWidth="1dp"
-        app:strokeColor="#33FFFFFF"
-        app:cardElevation="0dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:src="@drawable/ic_location"
-                app:tint="@color/primary_light"
-                android:layout_marginBottom="8dp"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Live Location"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"/>
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
-
-    <!-- Floating Stop SOS button -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/btnStopSOS"
-        android:visibility="gone"
-        android:layout_width="wrap_content"
-        android:layout_height="56dp"
-        android:text="STOP SOS"
-        android:textColor="@color/white"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        app:icon="@drawable/ic_status_dot"
-        app:iconTint="@color/white"
-        app:backgroundTint="@color/primary"
-        app:cornerRadius="28dp"
-        android:layout_marginBottom="32dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        android:elevation="6dp"/>
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</ScrollView>
